@@ -25,6 +25,13 @@ dotenv.load_dotenv()
 
 DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,https://app.hodowo.com"
 DEFAULT_AI_RATE_LIMIT = "20/minute"
+# Dynamic quota for chat and ARCore (see ai_quota.py). Each user gets a
+# 10-minute window whose size shrinks as more users share the AI at once.
+DEFAULT_AI_LIMIT_WINDOW_SECONDS = 600
+DEFAULT_AI_LIMIT_MAX_REQUESTS = 20
+DEFAULT_AI_LIMIT_MIN_REQUESTS = 4
+DEFAULT_AI_LIMIT_CAPACITY = 60
+DEFAULT_AI_LIMIT_LOAD_WINDOW_SECONDS = 60
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 # AR vision calls only: Google's OpenAI-compatible Gemini endpoint. The "latest"
 # alias keeps working when Google retires a version; Flash-Lite has the largest
@@ -47,10 +54,29 @@ class Settings:
     environment: str
     allowed_origins: tuple[str, ...]
     ai_rate_limit: str
+    ai_limit_window_seconds: int
+    ai_limit_max_requests: int
+    ai_limit_min_requests: int
+    ai_limit_capacity: int
+    ai_limit_load_window_seconds: int
 
 
 def _split_csv(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    """Read a positive integer setting, failing with the variable name."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ConfigurationError(f"{name} must be an integer, got {raw!r}.") from None
+    if value < 1:
+        raise ConfigurationError(f"{name} must be at least 1, got {value}.")
+    return value
 
 
 @functools.lru_cache(maxsize=1)
@@ -79,10 +105,35 @@ def get_settings() -> Settings:
     if not ai_rate_limit:
         raise ConfigurationError("AI_RATE_LIMIT must not be empty.")
 
+    ai_limit_window_seconds = _positive_int_env(
+        "AI_LIMIT_WINDOW_SECONDS", DEFAULT_AI_LIMIT_WINDOW_SECONDS
+    )
+    ai_limit_max_requests = _positive_int_env(
+        "AI_LIMIT_MAX_REQUESTS", DEFAULT_AI_LIMIT_MAX_REQUESTS
+    )
+    ai_limit_min_requests = _positive_int_env(
+        "AI_LIMIT_MIN_REQUESTS", DEFAULT_AI_LIMIT_MIN_REQUESTS
+    )
+    ai_limit_capacity = _positive_int_env(
+        "AI_LIMIT_CAPACITY", DEFAULT_AI_LIMIT_CAPACITY
+    )
+    ai_limit_load_window_seconds = _positive_int_env(
+        "AI_LIMIT_LOAD_WINDOW_SECONDS", DEFAULT_AI_LIMIT_LOAD_WINDOW_SECONDS
+    )
+    if ai_limit_min_requests > ai_limit_max_requests:
+        raise ConfigurationError(
+            "AI_LIMIT_MIN_REQUESTS must not be greater than AI_LIMIT_MAX_REQUESTS."
+        )
+
     return Settings(
         environment=environment,
         allowed_origins=allowed_origins,
         ai_rate_limit=ai_rate_limit,
+        ai_limit_window_seconds=ai_limit_window_seconds,
+        ai_limit_max_requests=ai_limit_max_requests,
+        ai_limit_min_requests=ai_limit_min_requests,
+        ai_limit_capacity=ai_limit_capacity,
+        ai_limit_load_window_seconds=ai_limit_load_window_seconds,
     )
 
 

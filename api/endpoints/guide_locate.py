@@ -3,7 +3,7 @@ import pathlib
 import fastapi
 from starlette import datastructures
 
-import config
+import ai_quota
 import guide_locate as guide_module
 import logging_config
 import request_helpers
@@ -21,7 +21,7 @@ def _image_field(form: datastructures.FormData, name: str) -> datastructures.Upl
 
 
 @guide_locate_router.post("/api/guide/locate")
-@config.ai_rate_limit
+@ai_quota.enforce(ai_quota.AR_SCOPE)
 async def guide_locate(request: fastapi.Request) -> dict[str, list[dict[str, float | int]]]:
     """Find the controls of guide steps in a live camera frame (AR auto-alignment).
 

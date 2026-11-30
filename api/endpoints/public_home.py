@@ -27,6 +27,7 @@ async def public_home() -> dict[str, Any]:
             max_price=None,
             cursor=None,
             limit=4,
+            include_counts=True,
         )
     except (firebase_store.FirebaseConfigurationError, RuntimeError) as exc:
         logger.error("Public homepage catalogue lookup failed: %s", exc)
@@ -50,6 +51,10 @@ async def public_home() -> dict[str, Any]:
             {field: item.get(field) for field in public_fields}
             for item in result["items"]
         ],
+        "counts": {
+            "listings": result["total_count"],
+            "brands": result["brand_count"],
+        },
         "currency": config.get_optional_env(
             "STRIPE_CURRENCY", config.DEFAULT_STRIPE_CURRENCY
         ).upper(),

@@ -75,6 +75,7 @@ Missing or invalid values fail fast with a clear message from `api/config.py`.
 | Method | Path | Auth | Description |
 |-------|------|------|-------------|
 | `GET` | `/health` | public | Returns `{"status": "ok"}` |
+| `GET` | `/api/public/home` | public | A small selection of in-stock marketplace items, full-catalogue listing/brand counts, and configured currency for the web landing page |
 | `POST` | `/api/chat` | Bearer JWT | Text and/or image question answered by the AI agent |
 | `POST` | `/api/chat/stream` | Bearer JWT | Same as `/api/chat`, answered with Server-Sent Events (`step`, `token`, `response`, `error`) |
 | `POST` | `/api/panel/analyze` | Bearer JWT | Detects the buttons and dials in a cropped panel photo |

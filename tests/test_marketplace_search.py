@@ -109,6 +109,21 @@ def test_out_of_stock_and_sold_items_are_hidden(db):
     assert {"belt-1", "legacy", "oven-1", "old-pump"} <= set(found)
 
 
+def test_optional_counts_cover_all_available_items_and_unique_brands(db):
+    db.colls["listings"].docs["old-pump"]["brand"] = "Bosch"
+    db.colls["listings"].docs["sold-tv"]["brand"] = "Whirlpool"
+    db.colls["parts"].docs["belt-1"]["brand"] = "Samsung"
+    db.colls["parts"].docs["pump-1"]["brand"] = "Whirlpool"
+    db.colls["partner_products"].docs["oven-1"]["brand"] = " bosch "
+
+    result = search(limit=1, include_counts=True)
+
+    assert len(result["items"]) == 1
+    assert result["total_count"] == 4
+    assert result["brand_count"] == 2
+    assert "total_count" not in search()
+
+
 def test_no_invented_ratings(db):
     for item in search()["items"]:
         assert item["rating"] is None and item["review_count"] is None

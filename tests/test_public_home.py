@@ -27,7 +27,12 @@ def test_public_home_returns_live_catalogue_items_without_auth(monkeypatch):
 
     def search(**kwargs):
         captured.update(kwargs)
-        return {"items": items, "next_cursor": None}
+        return {
+            "items": items,
+            "next_cursor": None,
+            "total_count": 43,
+            "brand_count": 12,
+        }
 
     monkeypatch.setattr(firebase_store, "search_marketplace", search)
 
@@ -48,10 +53,12 @@ def test_public_home_returns_live_catalogue_items_without_auth(monkeypatch):
                 "image_urls": [],
             }
         ],
+        "counts": {"listings": 43, "brands": 12},
         "currency": "EUR",
     }
     assert captured["item_type"] == "all"
     assert captured["limit"] == 4
+    assert captured["include_counts"] is True
 
 
 def test_public_home_surfaces_marketplace_unavailability(monkeypatch):

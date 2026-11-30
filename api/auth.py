@@ -51,7 +51,11 @@ PUBLIC_PATHS = frozenset(
 # browsing the marketplace, so requiring a token would break the image URLs.
 # The trailing slash keeps the protected POST /listings/images upload out.
 # The catalogue images of the seed products and parts are static files.
-PUBLIC_PATH_PREFIXES = ("/api/marketplace/listings/images/", "/catalogue-images/")
+PUBLIC_PATH_PREFIXES = (
+    "/api/marketplace/listings/images/",
+    "/catalogue-images/",
+    "/api/sellers/",
+)
 
 
 def is_public_path(path: str) -> bool:

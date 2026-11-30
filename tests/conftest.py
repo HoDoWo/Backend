@@ -9,6 +9,11 @@ from jwt_helpers import TEST_SECRET
 # that are already present in the environment.
 os.environ["ALLOWED_ORIGINS"] = "http://localhost:3000,https://app.hodowo.com"
 os.environ["AI_RATE_LIMIT"] = "20/minute"
+os.environ["AI_LIMIT_WINDOW_SECONDS"] = "600"
+os.environ["AI_LIMIT_MAX_REQUESTS"] = "20"
+os.environ["AI_LIMIT_MIN_REQUESTS"] = "4"
+os.environ["AI_LIMIT_CAPACITY"] = "60"
+os.environ["AI_LIMIT_LOAD_WINDOW_SECONDS"] = "60"
 
 
 @pytest.fixture(autouse=True)
@@ -34,12 +39,15 @@ def listing_images_in_firestore(monkeypatch):
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
     """Clear the in-memory rate-limit counters so tests are independent."""
+    import ai_quota
     import config
 
     config.get_settings.cache_clear()
     config.limiter.reset()
+    ai_quota.reset()
     yield
     config.limiter.reset()
+    ai_quota.reset()
 
 
 @pytest.fixture(autouse=True)

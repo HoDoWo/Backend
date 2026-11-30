@@ -37,7 +37,14 @@ logger = logging_config.get_logger(__name__)
 # /health is public so uptime checks and Vercel do not need credentials.
 # The Stripe webhook carries no JWT: it is verified by its Stripe-Signature.
 PUBLIC_PATHS = frozenset(
-    {"/health", "/docs", "/redoc", "/openapi.json", "/api/marketplace/stripe/webhook"}
+    {
+        "/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/api/marketplace/stripe/webhook",
+        "/api/public/home",
+    }
 )
 
 # Prefixes reachable without a token. Listing photos are shown to every user

@@ -35,6 +35,7 @@ from endpoints import (  # noqa: E402
     notifications,
     rating,
     reviews,
+    public_home,
 )
 from fastapi import FastAPI, HTTPException, Request, responses  # noqa: E402
 from fastapi.middleware import cors  # noqa: E402
@@ -65,6 +66,7 @@ app.include_router(listing_ai.listing_ai_router)
 app.include_router(conversations.conversations_router)
 app.include_router(notifications.notifications_router)
 app.include_router(reviews.reviews_router)
+app.include_router(public_home.public_home_router)
 
 # Images of the curated seed products and parts (scripts/seed/*.csv image_url).
 # Public, like the listing photos: the app loads them without a token.

@@ -391,6 +391,7 @@ def search_marketplace(
     cursor: str | None,
     limit: int,
     condition: str | None = None,
+    include_counts: bool = False,
 ) -> dict[str, Any]:
     """Merge public catalogue collections and active user listings.
 
@@ -458,6 +459,14 @@ def search_marketplace(
             item["_relevance"] = 1 if needle and needle in _title_key(str(item.get("title") or item.get("name"))) else 0
             item["_partner_weight"] = int(item.get("partner_tier", 0)) if source_type == "new" else 0
             items.append(item)
+    total_count = len(items)
+    brand_count = len(
+        {
+            _facet_key(item.get("brand"))
+            for item in items
+            if _facet_key(item.get("brand"))
+        }
+    )
     items.sort(
         key=lambda item: (
             -item["_relevance"],
@@ -488,7 +497,10 @@ def search_marketplace(
         # Who sells a listing is shown by seller_name; the uid stays on the server.
         item.pop("owner_uid", None)
         item.setdefault("partner_name", item.get("partner_name") if item["type"] == "new" else None)
-    return {"items": page, "next_cursor": next_cursor}
+    result = {"items": page, "next_cursor": next_cursor}
+    if include_counts:
+        result.update(total_count=total_count, brand_count=brand_count)
+    return result
 
 
 def update_bookmark(user_uid: str, manual_id: str, is_bookmarked: bool) -> bool:

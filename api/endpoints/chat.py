@@ -3,8 +3,8 @@ import os
 import pathlib
 from typing import Any
 
+import ai_quota
 import auth
-import config
 import fastapi
 import firebase_store
 import langchain_setup
@@ -22,7 +22,7 @@ logger = logging_config.get_logger(__name__)
 chat_router = fastapi.APIRouter()
 
 @chat_router.post("/api/chat")
-@config.ai_rate_limit
+@ai_quota.enforce(ai_quota.CHAT_SCOPE)
 async def chat(request: fastapi.Request) -> dict[str, Any]:
     """Run every text and/or image request through the LangChain agent."""
     image: datastructures.UploadFile | None = None

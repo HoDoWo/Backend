@@ -4,7 +4,7 @@ import pathlib
 import types
 from typing import Any
 
-import config
+import ai_quota
 import fastapi
 import langchain_setup
 import logging_config
@@ -21,7 +21,7 @@ logger = logging_config.get_logger(__name__)
 chat_stream_router = fastapi.APIRouter()
 
 @chat_stream_router.post("/api/chat/stream")
-@config.ai_rate_limit
+@ai_quota.enforce(ai_quota.CHAT_SCOPE)
 async def chat_stream(request: Request):
     """Stream tool execution steps dynamically and stream only the final agent response via SSE."""
     image: datastructures.UploadFile | None = None

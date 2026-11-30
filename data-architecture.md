@@ -21,7 +21,7 @@ are declared in [firestore.indexes.json](../../../../../firestore.indexes.json).
 
 | Service | Tables Owned | ORM Framework | Caching | Notes |
 |---|---|---|---|---|
-| FastAPI marketplace service | `partners`, `partner_products`, `parts`, `part_compatibility`, `listings`, `carts`, `orders` | None; Firebase Admin Firestore SDK | None | Backend/admin owns catalogue writes; user listing writes are owner-scoped |
+| FastAPI marketplace service | `companies`, `official_sellers`, `partners`, `partner_products`, `parts`, `part_compatibility`, `listings`, `carts`, `orders` | None; Firebase Admin Firestore SDK | None | Official enterprise sellers & companies, backend/admin catalogue writes; user listing writes are owner-scoped |
 | Android marketplace client | No authoritative collections; uploads media to `marketplace/<uid>` | None; Firebase client SDK and OkHttp | None | Search and listing mutations use backend API; media is uploaded before listing creation |
 | Android app (user data) | `users/<uid>` and its subcollections (`appliances`, `chats`, `manuals`, `bookmarks`, `ratings`), `ratings` | None; Firebase client SDK | Firestore offline cache on the phone | Only the owner reads and writes them, so profile, appliances and chats follow the user to a new phone |
 | Firebase Storage | Marketplace images, profile photos, chat photos | None | None | Authenticated users may write only to their own `marketplace/<uid>` and `users/<uid>` paths; images only, up to 10 MB |
@@ -36,6 +36,8 @@ subcollections.
 <!-- mermaid-checked: every attribute is `<type> <name> [<key>] ["<description>"]` with at most one of PK/FK/UK, no \n in descriptions, no {} in descriptions, every relationship label is double-quoted -->
 ```mermaid
 erDiagram
+    COMPANY ||--o{ OFFICIAL_SELLER : "employs"
+    COMPANY ||--o{ PARTNER_PRODUCT : "supplies"
     PARTNER ||--o{ PARTNER_PRODUCT : "publishes"
     PARTNER_PRODUCT }o--o{ PART : "may include"
     PART }o--o{ PART_COMPATIBILITY : "matches"
@@ -49,6 +51,24 @@ erDiagram
     PARTNER_PRODUCT }o--|| ORDER_ITEM : "sold as"
     PART }o--|| ORDER_ITEM : "sold as"
     LISTING }o--|| ORDER_ITEM : "sold as"
+    COMPANY {
+        string id PK
+        string legal_name
+        string classification
+        string vat_id
+        string warehouse_location
+        string phone
+        int partner_tier
+        boolean verified
+    }
+    OFFICIAL_SELLER {
+        string id PK
+        string company_id FK
+        string full_name
+        string email
+        string phone
+        string role
+    }
     PART {
         string id PK
         string brand

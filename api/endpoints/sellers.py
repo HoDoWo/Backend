@@ -17,7 +17,7 @@ import uuid
 from typing import Any, Optional
 
 import fastapi
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 
 sellers_router = fastapi.APIRouter(prefix="/api/sellers", tags=["official sellers"])
 
@@ -72,12 +72,12 @@ class SellerRegisterRequest(BaseModel):
     warehouse_location: str = Field(..., min_length=3, max_length=200)
     phone: str = Field(default="")
     contact_name: str = Field(..., min_length=2, max_length=120)
-    email: EmailStr
+    email: str = Field(..., min_length=3, max_length=254)
     password: str = Field(..., min_length=6)
 
 
 class SellerLoginRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(..., min_length=3, max_length=254)
     password: str
 
 

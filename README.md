@@ -59,7 +59,12 @@ keys: the repository is public.
 | `REQUEST_BUDGET_SECONDS` | no | Time budget of one chat request; defaults to `240`, below Vercel's 300 s |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` | yes (for saved guides) | Firestore persistence, see below |
 | `ALLOWED_ORIGINS` | no | Comma-separated CORS origins; defaults to `http://localhost:3000,https://app.hodowo.com`. Never `*` |
-| `AI_RATE_LIMIT` | no | Limit for AI endpoints; defaults to `20/minute` |
+| `AI_RATE_LIMIT` | no | Limit for the AI endpoints that keep the plain limiter (panel analysis, listing AI, environmental tip); defaults to `20/minute` |
+| `AI_LIMIT_WINDOW_SECONDS` | no | Length of the dynamic chat/AR window; defaults to `600` (10 minutes) |
+| `AI_LIMIT_MAX_REQUESTS` | no | Requests per user in the window when the AI is quiet; defaults to `20` |
+| `AI_LIMIT_MIN_REQUESTS` | no | Floor of the dynamic limit when many users share the AI; defaults to `4` |
+| `AI_LIMIT_CAPACITY` | no | Requests per window the backend can serve in total; split between active users; defaults to `60` |
+| `AI_LIMIT_LOAD_WINDOW_SECONDS` | no | How long a user counts as "active" for the dynamic limit; defaults to `60` |
 | `FORUM_RATE_LIMIT` | no | Limit for forum posts, edits, votes and reports, per user; defaults to `10/minute` |
 | `MESSAGES_RATE_LIMIT` | no | Limit for messages and offers between buyers and sellers, per user; defaults to `30/minute` |
 | `HODOWO_ENV` | no | `dev` (default) or `prod` (JSON logs) |
@@ -380,7 +385,8 @@ asking the user to aim at two controls.
 
 - **Controlled failures**: no image or invalid `steps`/`targets` → `422`,
   non-multipart body → `415`, oversized image → `413`. A malformed model
-  answer is retried once, then `502`. Rate limited like the other AI endpoints.
+  answer is retried once, then `502`. Uses the dynamic chat/AR quota
+  (10-minute window).
 
 ### `POST /api/ar/scan`
 
@@ -409,7 +415,7 @@ and a label on each main control, anchored on the real device.
   when no device is visible. Labels are at most 30 characters.
 - **Controlled failures**: no image → `422`, non-multipart body → `415`,
   oversized image → `413`, malformed model answer retried once then `502`.
-  Rate limited like the other AI endpoints.
+  Uses the dynamic chat/AR quota (10-minute window).
 
 ## Authentication
 
@@ -428,14 +434,49 @@ request from another origin is rejected by the browser.
 
 ## Rate limiting
 
-`POST /api/chat`, `POST /api/panel/analyze`, `POST /api/guide/locate` and `POST /api/ar/scan` are limited per client IP
-(default `20/minute`); exceeding it
-returns `429`. The counter is kept in process memory, so on Vercel each
-instance has its own counter and a burst can still slip through across
-instances. This is basic MVP protection; for a hard limit, back the limiter
-with Upstash Redis. Forum writes (threads, replies, edits, votes, reports) are
-limited per signed-in user instead (default `10/minute`, `FORUM_RATE_LIMIT`). When login exists (S1-07), key the limit by user instead
-of IP.
+The chat and ARCore endpoints (`POST /api/chat`, `POST /api/chat/stream`,
+`POST /api/ar/scan`, `POST /api/guide/locate`) use a **dynamic quota**
+(`api/ai_quota.py`). Each signed-in user gets a 10-minute window whose size
+depends on how many people are using the AI at the same time:
+
+- one or two active users: the full allowance (`AI_LIMIT_MAX_REQUESTS`, 20);
+- more users: `AI_LIMIT_CAPACITY` (60) is split between them, never below
+  `AI_LIMIT_MIN_REQUESTS` (4).
+
+Chat and AR have separate windows, so a scan does not use up chat messages.
+A window is anchored at the user's first request and refreshes 10 minutes
+later (`AI_LIMIT_WINDOW_SECONDS`).
+
+Every response of those endpoints carries the current state in
+`X-AI-Limit-Limit`, `X-AI-Limit-Remaining`, `X-AI-Limit-Reset` (Unix
+seconds), `X-AI-Limit-Window`, `X-AI-Limit-Scope` and
+`X-AI-Limit-Active-Users`. When the quota is exhausted the response is `429`
+with `Retry-After` and a JSON body:
+
+```json
+{
+  "code": "ai_rate_limited",
+  "scope": "chat",
+  "limit": 4,
+  "used": 4,
+  "remaining": 0,
+  "reset_at": 1760000000,
+  "retry_after_seconds": 241,
+  "window_seconds": 600,
+  "active_users": 15,
+  "detail": "AI request limit reached. Try again in 5 minutes."
+}
+```
+
+`GET /api/ai/limits` returns the same information for both scopes without
+consuming a request; the app calls it when the chat or AR screen opens.
+
+The remaining AI endpoints keep the plain slowapi limit (`AI_RATE_LIMIT`,
+default `20/minute` per client IP). All counters live in process memory, so on
+Vercel each instance has its own and a burst can still slip through across
+instances. For a hard global limit, back both limiters with Upstash Redis.
+Forum writes (threads, replies, edits, votes, reports) are limited per
+signed-in user instead (default `10/minute`, `FORUM_RATE_LIMIT`).
 
 ## Deploy on Vercel
 

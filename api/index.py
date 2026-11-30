@@ -16,6 +16,7 @@ import logging_config  # noqa: E402
 import schemas  # noqa: E402
 import slowapi  # noqa: E402
 from endpoints import (  # noqa: E402
+    ai_limits,
     ar_scan,
     bookmarks,
     cart,
@@ -49,6 +50,7 @@ app = FastAPI(title="HoDoWo backend")
 
 app.include_router(chat.chat_router)
 app.include_router(chat_stream.chat_stream_router)
+app.include_router(ai_limits.ai_limits_router)
 app.include_router(manuals.manuals_router)
 app.include_router(rating.rate_router)
 app.include_router(bookmarks.bookmark_router)
@@ -105,6 +107,18 @@ async def jwt_interceptor(request: Request, call_next):
     return await call_next(request)
 
 
+# The quota is decided inside each endpoint (see ai_quota.py); this middleware
+# copies the decision to response headers so the app can show the remaining
+# requests after every call, not only when it is already blocked.
+@app.middleware("http")
+async def ai_quota_headers(request: Request, call_next):
+    response = await call_next(request)
+    quota = getattr(request.state, "ai_quota", None)
+    if quota is not None:
+        response.headers.update(quota.headers())
+    return response
+
+
 # CORS is added after the JWT middleware so it is the outermost layer and can
 # attach its headers to every response, including authentication errors. Only
 # the browser origins listed in ALLOWED_ORIGINS are accepted, never a wildcard.
@@ -113,6 +127,15 @@ app.add_middleware(
     allow_origins=list(settings.allowed_origins),
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=[
+        "Retry-After",
+        "X-AI-Limit-Scope",
+        "X-AI-Limit-Limit",
+        "X-AI-Limit-Remaining",
+        "X-AI-Limit-Reset",
+        "X-AI-Limit-Window",
+        "X-AI-Limit-Active-Users",
+    ],
 )
 
 # Security headers found missing by the OWASP ZAP scan of Sprint 1 (#44).

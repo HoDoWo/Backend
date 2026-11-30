@@ -1,4 +1,4 @@
-"""Official seller onboarding, authentication, and company directory endpoints.
+"""Official seller onboarding, authentication, company directory, and inventory CRUD endpoints.
 
 Business model:
     - Official sellers are commercial partners / OEM representatives, distinct from
@@ -6,7 +6,7 @@ Business model:
     - A seller person works for a company.
     - Multiple seller representatives can belong to the same company.
     - When a seller registers a company (e.g. Bosch), that company is saved in the
-      company registry. Subsequent sellers can select it from the dropdown to
+      company registry. Subsequent sellers can type to search and select it to
       automatically autofill company legal name, classification, VAT ID,
       and warehouse dispatch location.
 """
@@ -14,7 +14,7 @@ Business model:
 from __future__ import annotations
 
 import uuid
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import fastapi
 from pydantic import BaseModel, Field
@@ -26,6 +26,8 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
     {
         "id": "bosch-home-appliances",
         "legal_name": "Bosch Home Appliances Distribution GmbH",
+        "short_name": "Bosch Official Partner",
+        "display_hub": "Bosch Logistics EU",
         "classification": "oem",
         "classification_label": "OEM Manufacturer & Tier 1 Supplier",
         "vat_id": "DE283910482",
@@ -37,6 +39,8 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
     {
         "id": "apex-appliance-spares",
         "legal_name": "Apex Appliance Spares LLC",
+        "short_name": "Apex Spares Partner",
+        "display_hub": "Apex Logistics US",
         "classification": "depot",
         "classification_label": "Independent Repair Depot (Large Scale)",
         "vat_id": "US-94819201",
@@ -45,27 +49,174 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
         "partner_tier": 2,
         "verified": True,
     },
+    {
+        "id": "electrolux-nordic-refurb",
+        "legal_name": "Electrolux Certified Refurbishment Europe",
+        "short_name": "Electrolux Official",
+        "display_hub": "Electrolux Nordic Hub",
+        "classification": "refurb",
+        "classification_label": "Authorized Refurbisher (Certified Grade-A)",
+        "vat_id": "SE5560091802",
+        "phone": "+46 8 738 6000",
+        "warehouse_location": "Stockholm Nordic Hub #2 (SE-105 45)",
+        "partner_tier": 1,
+        "verified": True,
+    },
 ]
 
-# In-memory storage cache for registered companies and official sellers
-# (In production, backed by Firestore `companies` and `official_sellers` collections)
 _registered_companies: dict[str, dict[str, Any]] = {c["id"]: dict(c) for c in INITIAL_COMPANIES}
 
 _registered_sellers: dict[str, dict[str, Any]] = {
     "marcus.vance@bsh-distribution.de": {
-        "id": "seller-bosch-001",
+        "id": "4920",
         "company_id": "bosch-home-appliances",
         "full_name": "Marcus Vance",
         "email": "marcus.vance@bsh-distribution.de",
         "phone": "+49 89 4590 2810",
-        "role": "Authorized Administrator",
+        "role": "Admin • Parts Specialist",
         "password": "Password123!",
     }
 }
 
+# Seed inventory products per company
+_company_products: dict[str, list[dict[str, Any]]] = {
+    "bosch-home-appliances": [
+        {
+            "id": "p1",
+            "company_id": "bosch-home-appliances",
+            "badge": "OEM Replacement",
+            "badge_style": "secondary",
+            "sku": "BSH-00145787",
+            "title": "Bosch Genuine OEM Drain Pump Motor",
+            "category": "Water Circulation & Drain Modules",
+            "compatibility": "Serie 4, Serie 6, Serie 8",
+            "compatibility_note": "Exact fit for 48 Bosch models",
+            "condition": "Brand New OEM",
+            "price": 38.50,
+            "price_note": "MSRP: $44.00",
+            "stock": 84,
+            "warehouse_note": "Warehouse Central",
+            "sales": 412,
+            "status": "Active",
+            "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
+        },
+        {
+            "id": "p2",
+            "company_id": "bosch-home-appliances",
+            "badge": "OEM Valve",
+            "badge_style": "secondary",
+            "sku": "BSH-00622324",
+            "title": "Bosch Universal Solenoid Water Inlet Valve",
+            "category": "Valves & Hydraulic Sensors",
+            "compatibility": "Serie 4, Serie 6, Avantixx",
+            "compatibility_note": "Standard European thread 3/4\"",
+            "condition": "Brand New OEM",
+            "price": 19.00,
+            "price_note": "Tier-1 Direct Price",
+            "stock": 142,
+            "warehouse_note": "Ready to Dispatch",
+            "sales": 620,
+            "status": "Active",
+            "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCIbWGWE_OWFK1nokOqB4SmnSuiaN3crM8kafNvUQOYxdI_BYafVNSzQjFg99xjHM8t4FtVvqP0-LvryS40DIhoruyXMNe3rVTb8ttFkAGYsngXPAKf1wmUQL6gmc5hh5l12IEV37vHbIzubT0FtpI3MVgDlm93JfhFdKCFR7u2ENcwzW3O8vm2QCXkiazaV6yhvIdiT9J335AW9WzcE2Rzao7e4RL4V6N3h1Ua0DU",
+        },
+        {
+            "id": "p3",
+            "company_id": "bosch-home-appliances",
+            "badge": "Full Device",
+            "badge_style": "primary",
+            "sku": "WAN28281GB",
+            "title": "Bosch Serie 6 Front-Load EcoSilence Washing Machine (9kg)",
+            "category": "Major Household Appliances",
+            "compatibility": "Serie 6 Standalone",
+            "compatibility_note": "Free freight shipping",
+            "condition": "Factory Boxed",
+            "price": 749.00,
+            "price_note": "Includes 2-Yr Warranty",
+            "stock": 12,
+            "warehouse_note": "Pallet Freight",
+            "sales": 45,
+            "status": "Active",
+            "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCKJWUWDzyKYhj4FjJ849sjZ--cIgnX0Xq54FOMrwtoJiLyHkTtDGyoDMuQu3EMqyyh1LHIcY7ht7Fibft45IC-itd_pV7RLkqcJ-WYMG2KZvr_15dr-VbS8Jpd_tNcK6JfmJmloEB9DbfCOTGEnU4ILPrQ_vbqQgKz7a9FETHLiYey17zTMdwObmmV8efVnCQ49nE0oCFaSrVPoQKYxCiLsF8Grrqlep5xDY5cbdI",
+        },
+        {
+            "id": "p4",
+            "company_id": "bosch-home-appliances",
+            "badge": "Care Kit",
+            "badge_style": "tertiary",
+            "sku": "BSH-00311918",
+            "title": "Bosch Maintenance Service Descaler Tabs (4-Pack)",
+            "category": "Cleaning & Decalcification Solutions",
+            "compatibility": "Universal Bosch & Siemens",
+            "compatibility_note": "Dishwashers & Washers",
+            "condition": "Brand New OEM",
+            "price": 14.50,
+            "price_note": "Top Add-on",
+            "stock": 210,
+            "warehouse_note": "High Velocity SKU",
+            "sales": 890,
+            "status": "Active",
+            "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAyqbLt4qHwvvdJRToT56B8o2ugfqJ-MgEs2BCpbTL0d4LgWIWAlb_jwzzU-JBQcZVlLqTHkod-vkSHi3_v1_6Yi0jNkLuO6u8uN_srp7KKYqHjt6qYL_WMP63-rP4x2KY-xC-XJYA6nPYt-k9DET6JZjJq55pJPxwirqBH7Dmf7oNgj9LmN-reGjM1GX2hoR9DHYVeAUdmEoHfaK0bP0Oivg11t7iadHn0ACW4nV4",
+        },
+        {
+            "id": "p5",
+            "company_id": "bosch-home-appliances",
+            "badge": "Gasket Boot",
+            "badge_style": "secondary",
+            "sku": "BSH-00680769",
+            "title": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
+            "category": "Drum & Door Enclosures",
+            "compatibility": "Serie 4, Maxx 7, Classixx",
+            "compatibility_note": "With drainage hole port",
+            "condition": "Brand New OEM",
+            "price": 42.00,
+            "price_note": "Standard OEM",
+            "stock": 5,
+            "warehouse_note": "Reorder suggested",
+            "sales": 180,
+            "status": "Low Stock",
+            "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAuBJjKpaWFyE7amRK5uquOf6BHC9bUGTDzH4Ny8okg7JNz5HaDA9Cfe4e_u-VFwRxduDZj-cjZ6oUUd7XyexqFXlG_uMT9yWXN6nVeIg6uy9sK57X27dlo7I0ju7drxk3K0Xx8wJOywDf7IgpZfCnhMmxEHcENwHdEvZuLXrmRTjAghyVqsXTr4XYDcxoB83pkPptSwS51n_k6XQXqyP5C2NiVEQT3OzES5TgonLU",
+        },
+    ]
+}
+
+_company_orders: dict[str, list[dict[str, Any]]] = {
+    "bosch-home-appliances": [
+        {
+            "id": "ORD-8491",
+            "appliance": "Bosch Serie 6 Washing Machine (WAT28371GB)",
+            "part_needed": "Bosch Genuine OEM Drain Pump Motor",
+            "sku": "BSH-00145787",
+            "customer": "Munich Field Tech #14",
+            "total": 38.50,
+            "status": "Pending Dispatch",
+            "created_at": "Today, 14:22",
+        },
+        {
+            "id": "ORD-8492",
+            "appliance": "Bosch Serie 4 Washing Machine",
+            "part_needed": "Bosch Universal Solenoid Water Inlet Valve",
+            "sku": "BSH-00622324",
+            "customer": "Augsburg Repair Hub",
+            "total": 19.00,
+            "status": "Pending Dispatch",
+            "created_at": "Today, 11:05",
+        },
+        {
+            "id": "ORD-8493",
+            "appliance": "Bosch Serie 4 Front Load",
+            "part_needed": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
+            "sku": "BSH-00680769",
+            "customer": "Nuremberg Service Partner",
+            "total": 42.00,
+            "status": "Dispatched",
+            "created_at": "Yesterday",
+        },
+    ]
+}
+
 
 class SellerRegisterRequest(BaseModel):
-    company_id: Optional[str] = Field(None, description="ID of existing company if selected from dropdown")
+    company_id: Optional[str] = Field(None, description="ID of existing company if selected from autocomplete")
     company_name: str = Field(..., min_length=2, max_length=200)
     classification: str = Field(default="oem")
     vat_id: str = Field(..., min_length=3, max_length=50)
@@ -81,15 +232,76 @@ class SellerLoginRequest(BaseModel):
     password: str
 
 
+class ProductCreateRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    title: str = Field(..., min_length=2, max_length=200)
+    sku: str = Field(..., min_length=2, max_length=80)
+    category: str = Field(..., min_length=2, max_length=120)
+    compatibility: str = Field(default="Universal")
+    compatibility_note: str = Field(default="OEM Verified Fit")
+    condition: str = Field(default="Brand New OEM")
+    badge: str = Field(default="OEM Replacement")
+    price: float = Field(..., gt=0)
+    price_note: str = Field(default="Direct OEM Price")
+    stock: int = Field(..., ge=0)
+    warehouse_note: str = Field(default="Warehouse Central")
+    image_url: Optional[str] = None
+
+
+class ProductUpdateRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    title: Optional[str] = None
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    compatibility: Optional[str] = None
+    compatibility_note: Optional[str] = None
+    condition: Optional[str] = None
+    price: Optional[float] = Field(default=None, gt=0)
+    stock: Optional[int] = Field(default=None, ge=0)
+    status: Optional[Literal["Active", "Paused", "Low Stock", "Out of Stock"]] = None
+
+
+class BatchProductIdsRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    product_ids: list[str] = Field(..., min_length=1)
+    status: Optional[Literal["Active", "Paused"]] = None
+
+
+def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
+    if current_status == "Paused":
+        return "Paused"
+    if stock <= 0:
+        return "Out of Stock"
+    if stock <= 10:
+        return "Low Stock"
+    return "Active"
+
+
+def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
+    if company_id not in _company_products:
+        _company_products[company_id] = []
+    if company_id not in _company_orders:
+        _company_orders[company_id] = []
+    return _company_products[company_id]
+
+
 @sellers_router.get("/companies")
-async def list_companies() -> dict[str, Any]:
-    """Return all registered companies for the seller registration dropdown."""
-    return {"companies": list(_registered_companies.values())}
+async def list_companies(q: Optional[str] = None) -> dict[str, Any]:
+    """Return registered companies for the seller registration autocomplete."""
+    results = list(_registered_companies.values())
+    if q and q.strip():
+        needle = q.strip().lower()
+        results = [
+            c
+            for c in results
+            if needle in c["legal_name"].lower() or needle in c["vat_id"].lower()
+        ]
+    return {"companies": results}
 
 
 @sellers_router.post("/register", status_code=201)
 async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
-    """Register an official seller person and their company."""
+    """Register an official seller person and link/create their company."""
     email_clean = req.email.lower().strip()
     if email_clean in _registered_sellers:
         raise fastapi.HTTPException(
@@ -97,18 +309,16 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
             detail="A seller with this corporate work email is already registered.",
         )
 
-    # 1. Resolve or create company
     company_id = req.company_id
     if company_id and company_id in _registered_companies:
         company = _registered_companies[company_id]
     else:
-        # Check if company with exact legal name or VAT already exists
         matched = next(
             (
                 c
                 for c in _registered_companies.values()
-                if c["legal_name"].lower() == req.company_name.lower()
-                or (req.vat_id and c["vat_id"].lower() == req.vat_id.lower())
+                if c["legal_name"].lower() == req.company_name.lower().strip()
+                or (req.vat_id and c["vat_id"].lower() == req.vat_id.lower().strip())
             ),
             None,
         )
@@ -116,16 +326,19 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
             company = matched
             company_id = company["id"]
         else:
-            company_id = str(uuid.uuid4())[:8]
+            company_id = f"comp-{uuid.uuid4().hex[:8]}"
             classification_labels = {
                 "oem": "OEM Manufacturer & Tier 1 Supplier",
                 "depot": "Independent Repair Depot (Large Scale)",
                 "refurb": "Authorized Refurbisher (Certified Grade-A)",
                 "aftermarket": "Aftermarket Precision Fabricator",
             }
+            legal_clean = req.company_name.strip()
             company = {
                 "id": company_id,
-                "legal_name": req.company_name.strip(),
+                "legal_name": legal_clean,
+                "short_name": f"{legal_clean.split()[0]} Official Partner",
+                "display_hub": f"{legal_clean.split()[0]} Logistics Hub",
                 "classification": req.classification,
                 "classification_label": classification_labels.get(req.classification, req.classification),
                 "vat_id": req.vat_id.strip(),
@@ -135,32 +348,32 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
                 "verified": True,
             }
             _registered_companies[company_id] = company
+            _ensure_company_seed(company_id)
 
-    # 2. Register seller person
-    seller_id = f"seller-{uuid.uuid4().hex[:8]}"
+    seller_id = str(uuid.uuid4().int)[:4]
     seller_data = {
         "id": seller_id,
         "company_id": company_id,
         "full_name": req.contact_name.strip(),
         "email": email_clean,
         "phone": req.phone.strip(),
-        "role": "Authorized Administrator",
+        "role": "Admin • Parts Specialist",
         "password": req.password,
     }
     _registered_sellers[email_clean] = seller_data
 
-    # 3. Return authenticated session payload
     return {
         "success": True,
         "seller": {
             "id": seller_id,
+            "company_id": company_id,
             "full_name": seller_data["full_name"],
             "email": seller_data["email"],
             "role": seller_data["role"],
             "phone": seller_data["phone"],
         },
         "company": company,
-        "token": f"mock-seller-token-{seller_id}",
+        "token": f"seller-token-{seller_id}",
     }
 
 
@@ -173,69 +386,180 @@ async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
     if not seller or seller["password"] != req.password:
         raise fastapi.HTTPException(status_code=401, detail="Invalid business email or password.")
 
-    company = _registered_companies.get(seller["company_id"]) or {
-        "id": seller["company_id"],
-        "legal_name": "Official Partner",
-        "classification": "oem",
-        "vat_id": "N/A",
-        "warehouse_location": "Central Depot",
-    }
+    company = _registered_companies.get(seller["company_id"]) or INITIAL_COMPANIES[0]
 
     return {
         "success": True,
         "seller": {
             "id": seller["id"],
+            "company_id": seller["company_id"],
             "full_name": seller["full_name"],
             "email": seller["email"],
             "role": seller["role"],
             "phone": seller.get("phone", ""),
         },
         "company": company,
-        "token": f"mock-seller-token-{seller['id']}",
+        "token": f"seller-token-{seller['id']}",
     }
 
 
-@sellers_router.get("/dashboard")
-async def seller_dashboard(email: Optional[str] = None) -> dict[str, Any]:
-    """Return dashboard telemetry and repair order feeds for the seller portal."""
-    email_clean = email.lower().strip() if email else "marcus.vance@bsh-distribution.de"
-    seller = _registered_sellers.get(email_clean)
-    company = _registered_companies.get(seller["company_id"]) if seller else INITIAL_COMPANIES[0]
+@sellers_router.get("/products")
+async def list_seller_products(
+    company_id: str = "bosch-home-appliances",
+    q: Optional[str] = None,
+    category: Optional[str] = None,
+    status: Optional[str] = None,
+) -> dict[str, Any]:
+    """Return products belonging to the seller's company with live KPIs."""
+    products = list(_ensure_company_seed(company_id))
+
+    total_count = len(products)
+    active_count = sum(1 for p in products if p["status"] == "Active")
+    low_stock_count = sum(1 for p in products if p["status"] == "Low Stock" or (0 < p["stock"] <= 10))
+    out_of_stock_count = sum(1 for p in products if p["stock"] <= 0 or p["status"] == "Out of Stock")
+    total_stock_units = sum(p["stock"] for p in products)
+    monthly_sales = sum(p["sales"] * p["price"] for p in products)
+
+    filtered = products
+    if q and q.strip():
+        needle = q.strip().lower()
+        filtered = [
+            p
+            for p in filtered
+            if needle in p["title"].lower()
+            or needle in p["sku"].lower()
+            or needle in p["compatibility"].lower()
+            or needle in p["category"].lower()
+        ]
+    if category and category != "All Categories":
+        filtered = [p for p in filtered if p["category"] == category]
+    if status and status != "All Items":
+        if status == "Low Stock":
+            filtered = [p for p in filtered if p["status"] == "Low Stock" or (0 < p["stock"] <= 10)]
+        elif status == "Out of Stock":
+            filtered = [p for p in filtered if p["stock"] <= 0 or p["status"] == "Out of Stock"]
+        else:
+            filtered = [p for p in filtered if p["status"] == status]
 
     return {
-        "company": company,
-        "seller": seller or _registered_sellers["marcus.vance@bsh-distribution.de"],
-        "telemetry": {
-            "catalog_parts_count": 148,
-            "matched_repair_orders": 23,
-            "telemetry_match_rate_pct": 99.4,
-            "monthly_dispatch_volume_eur": 42850,
-            "depot_status": "Operational (Munich Depot #1)",
+        "products": filtered,
+        "kpis": {
+            "total_listings": total_count,
+            "active_count": active_count,
+            "low_stock_count": low_stock_count,
+            "out_of_stock_count": out_of_stock_count,
+            "total_stock_units": total_stock_units,
+            "monthly_sales": round(monthly_sales, 2),
+            "store_rating": 4.9,
+            "review_count": 1248,
         },
-        "active_orders": [
-            {
-                "id": "ORD-8491",
-                "appliance": "Bosch Serie 6 Washing Machine",
-                "part_needed": "EcoSilence Drive Drain Pump (SKU BSH-00145787)",
-                "status": "Matching Dispatch",
-                "urgency": "High",
-                "distance": "12 km from Munich Depot",
-            },
-            {
-                "id": "ORD-8492",
-                "appliance": "Bosch Serie 8 Dishwasher",
-                "part_needed": "Zeolith Heating Element Assembly",
-                "status": "Ready for Courier Pickup",
-                "urgency": "Normal",
-                "distance": "5 km from Munich Depot",
-            },
-            {
-                "id": "ORD-8493",
-                "appliance": "Bosch Serie 4 Refrigerator",
-                "part_needed": "Inverter Control Board (VCC3)",
-                "status": "Telemetry Verified",
-                "urgency": "Urgent",
-                "distance": "28 km from Munich Depot",
-            },
-        ],
+        "categories": sorted(list({p["category"] for p in products})),
     }
+
+
+@sellers_router.post("/products", status_code=201)
+async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
+    """Create a new product in the seller company's catalog."""
+    products = _ensure_company_seed(req.company_id)
+    new_id = f"p-{uuid.uuid4().hex[:6]}"
+    status = _compute_status(req.stock)
+    product = {
+        "id": new_id,
+        "company_id": req.company_id,
+        "badge": req.badge,
+        "badge_style": "primary" if req.badge == "Full Device" else "secondary",
+        "sku": req.sku.strip(),
+        "title": req.title.strip(),
+        "category": req.category.strip(),
+        "compatibility": req.compatibility.strip(),
+        "compatibility_note": req.compatibility_note.strip(),
+        "condition": req.condition.strip(),
+        "price": round(req.price, 2),
+        "price_note": req.price_note.strip(),
+        "stock": req.stock,
+        "warehouse_note": "Reorder suggested" if req.stock <= 10 else req.warehouse_note.strip(),
+        "sales": 0,
+        "status": status,
+        "image_url": req.image_url
+        or "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
+    }
+    products.insert(0, product)
+    return {"success": True, "product": product}
+
+
+@sellers_router.patch("/products/{product_id}")
+async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> dict[str, Any]:
+    """Update a product's details, stock, price, or active/paused status."""
+    products = _ensure_company_seed(req.company_id)
+    target = next((p for p in products if p["id"] == product_id), None)
+    if not target:
+        raise fastapi.HTTPException(status_code=404, detail="Product not found.")
+
+    updates = req.model_dump(exclude_unset=True, exclude={"company_id"})
+    for key, val in updates.items():
+        if val is not None:
+            target[key] = val
+
+    if "stock" in updates or "status" not in updates:
+        target["status"] = _compute_status(target["stock"], updates.get("status") or target.get("status"))
+        if target["stock"] <= 10 and target["stock"] > 0:
+            target["warehouse_note"] = "Reorder suggested"
+        elif target["stock"] == 0:
+            target["warehouse_note"] = "Out of stock"
+        elif target["warehouse_note"] in ("Reorder suggested", "Out of stock"):
+            target["warehouse_note"] = "Warehouse Central"
+
+    return {"success": True, "product": target}
+
+
+@sellers_router.delete("/products/{product_id}")
+async def delete_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Remove a product from the company's catalog."""
+    products = _ensure_company_seed(company_id)
+    idx = next((i for i, p in enumerate(products) if p["id"] == product_id), None)
+    if idx is None:
+        raise fastapi.HTTPException(status_code=404, detail="Product not found.")
+    removed = products.pop(idx)
+    return {"success": True, "deleted_id": removed["id"]}
+
+
+@sellers_router.post("/products/batch-delete")
+async def batch_delete_products(req: BatchProductIdsRequest) -> dict[str, Any]:
+    """Delete multiple selected products."""
+    products = _ensure_company_seed(req.company_id)
+    ids_set = set(req.product_ids)
+    before = len(products)
+    _company_products[req.company_id] = [p for p in products if p["id"] not in ids_set]
+    return {"success": True, "deleted_count": before - len(_company_products[req.company_id])}
+
+
+@sellers_router.post("/products/batch-status")
+async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
+    """Update status (e.g. Pause All / Activate All) for selected products."""
+    products = _ensure_company_seed(req.company_id)
+    ids_set = set(req.product_ids)
+    new_status = req.status or "Paused"
+    updated = 0
+    for p in products:
+        if p["id"] in ids_set:
+            p["status"] = new_status if new_status == "Paused" else _compute_status(p["stock"], "Active")
+            updated += 1
+    return {"success": True, "updated_count": updated}
+
+
+@sellers_router.get("/orders")
+async def list_seller_orders(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Return repair orders matched to the seller's company."""
+    _ensure_company_seed(company_id)
+    return {"orders": _company_orders[company_id]}
+
+
+@sellers_router.patch("/orders/{order_id}")
+async def dispatch_seller_order(order_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Mark an order as Dispatched."""
+    _ensure_company_seed(company_id)
+    order = next((o for o in _company_orders[company_id] if o["id"] == order_id), None)
+    if not order:
+        raise fastapi.HTTPException(status_code=404, detail="Order not found.")
+    order["status"] = "Dispatched"
+    return {"success": True, "order": order}

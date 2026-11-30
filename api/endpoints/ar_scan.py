@@ -3,8 +3,8 @@ import pathlib
 import fastapi
 from starlette import datastructures
 
+import ai_quota
 import ar_scan as scan_module
-import config
 import logging_config
 import request_helpers
 
@@ -14,7 +14,7 @@ ar_scan_router = fastapi.APIRouter()
 
 
 @ar_scan_router.post("/api/ar/scan")
-@config.ai_rate_limit
+@ai_quota.enforce(ai_quota.AR_SCOPE)
 async def ar_scan(request: fastapi.Request) -> dict[str, object]:
     """Name the device in a camera frame and its main visible controls (AR tab).
 

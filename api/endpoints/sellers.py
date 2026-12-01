@@ -240,6 +240,22 @@ class ProductMediaItem(BaseModel):
     is_primary: bool = False
 
 
+class ErrorCodeItem(BaseModel):
+    code: str = Field(..., min_length=1, max_length=40)
+    description: str = Field(..., min_length=1, max_length=300)
+
+
+class ManualPdfItem(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    size_label: str = Field(default="PDF", max_length=40)
+    url: str = Field(..., min_length=1)
+
+
+class BrandCreateRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    name: str = Field(..., min_length=1, max_length=80)
+
+
 class ProductDraftStep1Request(BaseModel):
     company_id: str = Field(..., min_length=1, max_length=120)
     draft_id: Optional[str] = Field(default=None, max_length=80)
@@ -247,6 +263,14 @@ class ProductDraftStep1Request(BaseModel):
     listing_kind: Literal["replacement", "appliance", "accessory"] = "replacement"
     description: str = Field(default="", max_length=5000)
     media: list[ProductMediaItem] = Field(default_factory=list, max_length=8)
+    step_completed: int = Field(default=1, ge=1, le=3)
+    selected_brands: Optional[list[str]] = None
+    device_category: Optional[str] = Field(default=None, max_length=120)
+    model_series: Optional[str] = Field(default=None, max_length=120)
+    compatible_models: Optional[list[str]] = None
+    error_codes: Optional[list[ErrorCodeItem]] = None
+    manual_pdf: Optional[ManualPdfItem] = None
+    clear_manual_pdf: bool = False
 
 
 class ProductCreateRequest(BaseModel):
@@ -329,7 +353,13 @@ def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
         _company_products[company_id] = []
     if company_id not in _company_orders:
         _company_orders[company_id] = []
+    if company_id not in _company_brands:
+        _company_brands[company_id] = []
     return _company_products[company_id]
+
+
+# User-created compatibility brands per company (starts empty; created on 1st use)
+_company_brands: dict[str, list[str]] = {}
 
 
 @sellers_router.get("/companies")
@@ -510,9 +540,31 @@ async def list_seller_products(
     }
 
 
+@sellers_router.get("/brands")
+async def list_compatibility_brands(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Return user-created compatibility brands for this company."""
+    _ensure_company_seed(company_id)
+    return {"brands": list(_company_brands.get(company_id, []))}
+
+
+@sellers_router.post("/brands", status_code=201)
+async def create_compatibility_brand(req: BrandCreateRequest) -> dict[str, Any]:
+    """Save a new compatibility brand for this company so it is selectable next time."""
+    _ensure_company_seed(req.company_id)
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise fastapi.HTTPException(status_code=422, detail="Brand name cannot be empty.")
+    brands = _company_brands[req.company_id]
+    existing = next((b for b in brands if b.lower() == clean_name.lower()), None)
+    if existing:
+        return {"success": True, "brand": existing, "brands": list(brands)}
+    brands.append(clean_name)
+    return {"success": True, "brand": clean_name, "brands": list(brands)}
+
+
 @sellers_router.post("/products/draft", status_code=201)
 async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, Any]:
-    """Create or update a Step 1 (Basics & Media) product draft."""
+    """Create or update a Step 1 & Step 2 product draft."""
     products = _ensure_company_seed(req.company_id)
     defaults = _CLASSIFICATION_DEFAULTS[req.listing_kind]
     media_dicts = [m.model_dump() for m in req.media]
@@ -522,6 +574,46 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
         if primary
         else "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE"
     )
+
+    def _apply_step2_fields(target: dict[str, Any]) -> None:
+        if req.selected_brands is not None:
+            target["selected_brands"] = req.selected_brands
+            for b in req.selected_brands:
+                b_clean = b.strip()
+                if b_clean and not any(x.lower() == b_clean.lower() for x in _company_brands[req.company_id]):
+                    _company_brands[req.company_id].append(b_clean)
+        if req.device_category is not None:
+            target["device_category"] = req.device_category
+        if req.model_series is not None:
+            target["model_series"] = req.model_series
+        if req.compatible_models is not None:
+            target["compatible_models"] = req.compatible_models
+        if req.error_codes is not None:
+            target["error_codes"] = [e.model_dump() for e in req.error_codes]
+        if req.clear_manual_pdf:
+            target["manual_pdf"] = None
+        elif req.manual_pdf is not None:
+            target["manual_pdf"] = req.manual_pdf.model_dump()
+
+        # Update human-readable summary fields for inventory table
+        if req.listing_kind == "replacement":
+            brands_str = ", ".join(target.get("selected_brands") or []) or "Pending Brand"
+            cat_str = target.get("device_category") or ""
+            target["compatibility"] = f"{brands_str}{f' • {cat_str}' if cat_str else ''}"
+            models_cnt = len(target.get("compatible_models") or [])
+            codes_cnt = len(target.get("error_codes") or [])
+            target["compatibility_note"] = f"{models_cnt} model(s) • {codes_cnt} error code(s)"
+        elif req.listing_kind == "appliance":
+            codes_cnt = len(target.get("error_codes") or [])
+            target["compatibility"] = "Standalone Appliance"
+            target["compatibility_note"] = f"{codes_cnt} diagnostic code(s) linked"
+        else:
+            target["compatibility"] = "Universal Accessory / Tool"
+            target["compatibility_note"] = "Step 2 manual attached" if target.get("manual_pdf") else "Accessory"
+
+        step_done = max(target.get("step_completed", 1), req.step_completed)
+        target["step_completed"] = step_done
+        target["warehouse_note"] = f"Draft — Step {step_done} saved"
 
     if req.draft_id:
         existing = next((p for p in products if p["id"] == req.draft_id), None)
@@ -535,11 +627,11 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
             existing["badge_style"] = defaults["badge_style"]
             existing["condition"] = defaults["condition"]
             existing["category"] = defaults["category"]
-            existing["step_completed"] = max(existing.get("step_completed", 1), 1)
+            _apply_step2_fields(existing)
             return {"success": True, "draft": existing}
 
     draft_id = f"draft-{uuid.uuid4().hex[:6]}"
-    draft = {
+    draft: dict[str, Any] = {
         "id": draft_id,
         "company_id": req.company_id,
         "badge": defaults["badge"],
@@ -561,7 +653,14 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
         "step_completed": 1,
         "image_url": primary_url,
         "media": media_dicts,
+        "selected_brands": [],
+        "device_category": "Front-Load Washing Machine",
+        "model_series": "Serie 4, Serie 6, Maxx, Logixx",
+        "compatible_models": [],
+        "error_codes": [],
+        "manual_pdf": None,
     }
+    _apply_step2_fields(draft)
     products.insert(0, draft)
     return {"success": True, "draft": draft}
 

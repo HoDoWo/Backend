@@ -109,7 +109,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "MSRP: $44.00",
             "stock": 84,
             "warehouse_note": "Warehouse Central",
-            "sales": 412,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
         },
@@ -128,7 +128,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Tier-1 Direct Price",
             "stock": 142,
             "warehouse_note": "Ready to Dispatch",
-            "sales": 620,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCIbWGWE_OWFK1nokOqB4SmnSuiaN3crM8kafNvUQOYxdI_BYafVNSzQjFg99xjHM8t4FtVvqP0-LvryS40DIhoruyXMNe3rVTb8ttFkAGYsngXPAKf1wmUQL6gmc5hh5l12IEV37vHbIzubT0FtpI3MVgDlm93JfhFdKCFR7u2ENcwzW3O8vm2QCXkiazaV6yhvIdiT9J335AW9WzcE2Rzao7e4RL4V6N3h1Ua0DU",
         },
@@ -147,7 +147,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Includes 2-Yr Warranty",
             "stock": 12,
             "warehouse_note": "Pallet Freight",
-            "sales": 45,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCKJWUWDzyKYhj4FjJ849sjZ--cIgnX0Xq54FOMrwtoJiLyHkTtDGyoDMuQu3EMqyyh1LHIcY7ht7Fibft45IC-itd_pV7RLkqcJ-WYMG2KZvr_15dr-VbS8Jpd_tNcK6JfmJmloEB9DbfCOTGEnU4ILPrQ_vbqQgKz7a9FETHLiYey17zTMdwObmmV8efVnCQ49nE0oCFaSrVPoQKYxCiLsF8Grrqlep5xDY5cbdI",
         },
@@ -166,7 +166,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Top Add-on",
             "stock": 210,
             "warehouse_note": "High Velocity SKU",
-            "sales": 890,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAyqbLt4qHwvvdJRToT56B8o2ugfqJ-MgEs2BCpbTL0d4LgWIWAlb_jwzzU-JBQcZVlLqTHkod-vkSHi3_v1_6Yi0jNkLuO6u8uN_srp7KKYqHjt6qYL_WMP63-rP4x2KY-xC-XJYA6nPYt-k9DET6JZjJq55pJPxwirqBH7Dmf7oNgj9LmN-reGjM1GX2hoR9DHYVeAUdmEoHfaK0bP0Oivg11t7iadHn0ACW4nV4",
         },
@@ -185,7 +185,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Standard OEM",
             "stock": 5,
             "warehouse_note": "Reorder suggested",
-            "sales": 180,
+            "sales": 0,
             "status": "Low Stock",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAuBJjKpaWFyE7amRK5uquOf6BHC9bUGTDzH4Ny8okg7JNz5HaDA9Cfe4e_u-VFwRxduDZj-cjZ6oUUd7XyexqFXlG_uMT9yWXN6nVeIg6uy9sK57X27dlo7I0ju7drxk3K0Xx8wJOywDf7IgpZfCnhMmxEHcENwHdEvZuLXrmRTjAghyVqsXTr4XYDcxoB83pkPptSwS51n_k6XQXqyP5C2NiVEQT3OzES5TgonLU",
         },
@@ -638,6 +638,15 @@ async def list_seller_products(
     products = _load_company_products(company_id)
     orders = _load_company_orders(company_id)
 
+    # Compute real per-SKU sales counts from actual orders
+    sku_sales_counts: dict[str, int] = {}
+    for ord_item in orders:
+        sku = ord_item.get("sku")
+        if sku:
+            sku_sales_counts[sku] = sku_sales_counts.get(sku, 0) + 1
+    for p in products:
+        p["sales"] = sku_sales_counts.get(p.get("sku", ""), 0)
+
     total_count = len(products)
     active_count = sum(1 for p in products if p["status"] == "Active")
     draft_count = sum(1 for p in products if p["status"] == "Draft")
@@ -648,8 +657,8 @@ async def list_seller_products(
         1 for p in products if p["status"] != "Draft" and (p["stock"] <= 0 or p["status"] == "Out of Stock")
     )
     total_stock_units = sum(p["stock"] for p in products if p["status"] != "Draft")
-    total_units_sold = sum(p.get("sales", 0) for p in products)
-    monthly_sales = sum(p.get("sales", 0) * p.get("price", 0) for p in products)
+    total_units_sold = len(orders)
+    monthly_sales = sum(float(o.get("total", 0)) for o in orders)
     pending_orders_count = sum(1 for o in orders if o.get("status") != "Dispatched")
     store_rating, review_count = _compute_company_rating(company_id, products)
 

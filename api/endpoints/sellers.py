@@ -417,12 +417,50 @@ def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
 _company_brands: dict[str, list[str]] = {}
 
 
+def _normalize_firestore_product(doc_id: str, data: dict[str, Any], source_collection: str) -> dict[str, Any]:
+    """Normalize an existing `partner_products` or `parts` Firestore document for the Seller Dashboard."""
+    price = data.get("price")
+    if price is None and data.get("price_cents") is not None:
+        price = round(float(data["price_cents"]) / 100.0, 2)
+    stock = int(data.get("stock") or 0)
+    status = data.get("status") or _compute_status(stock)
+    is_part = source_collection == "parts" or data.get("listing_kind") in ("part", "replacement")
+    return {
+        **data,
+        "id": data.get("id") or doc_id,
+        "company_id": data.get("company_id") or data.get("partner_id") or "",
+        "partner_id": data.get("partner_id") or data.get("company_id") or "",
+        "badge": data.get("badge") or ("OEM Replacement" if is_part else "Full Device"),
+        "badge_style": data.get("badge_style") or ("secondary" if is_part else "primary"),
+        "sku": data.get("sku") or doc_id,
+        "title": data.get("title") or "Untitled Product",
+        "category": data.get("category") or "Appliance Parts",
+        "compatibility": data.get("compatibility") or (f"{data.get('brand', '')} {data.get('model', '')}".strip() or "Universal"),
+        "compatibility_note": data.get("compatibility_note") or "OEM Verified Fit",
+        "condition": data.get("condition") or "Brand New OEM",
+        "price": float(price or 0.0),
+        "price_note": data.get("price_note") or "Direct Partner Price",
+        "stock": stock,
+        "warehouse_note": data.get("warehouse_note") or ("Reorder suggested" if 0 < stock <= 10 else "Warehouse Central"),
+        "sales": int(data.get("sales") or 0),
+        "status": status,
+        "image_url": data.get("image_url")
+        or "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
+    }
+
+
 def _load_company_products(company_id: str) -> list[dict[str, Any]]:
+    """Read products from existing `partner_products` and `parts` Firestore collections."""
     db = _db()
     if db is not None:
         try:
-            docs = db.collection("seller_products").where("company_id", "==", company_id).stream()
-            items = [doc.to_dict() for doc in docs if doc.exists]
+            items: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for col in ("partner_products", "parts"):
+                for doc in db.collection(col).where("partner_id", "==", company_id).stream():
+                    if doc.exists and doc.id not in seen_ids:
+                        seen_ids.add(doc.id)
+                        items.append(_normalize_firestore_product(doc.id, doc.to_dict() or {}, col))
             if items:
                 _company_products[company_id] = items
                 return items
@@ -432,10 +470,18 @@ def _load_company_products(company_id: str) -> list[dict[str, Any]]:
 
 
 def _save_product_doc(product: dict[str, Any]) -> None:
+    """Persist product/draft to existing `partner_products` collection with canonical fields."""
     db = _db()
     if db is not None:
         try:
-            db.collection("seller_products").document(product["id"]).set(product)
+            company_id = product.get("company_id") or product.get("partner_id") or ""
+            payload = {
+                **product,
+                "partner_id": company_id,
+                "price_cents": int(round(float(product.get("price") or 0) * 100)),
+                "available": product.get("status") in ("Active", "Low Stock"),
+            }
+            db.collection("partner_products").document(product["id"]).set(payload, merge=True)
         except Exception:
             pass
 
@@ -444,17 +490,38 @@ def _delete_product_doc(product_id: str) -> None:
     db = _db()
     if db is not None:
         try:
-            db.collection("seller_products").document(product_id).delete()
+            db.collection("partner_products").document(product_id).delete()
         except Exception:
             pass
 
 
 def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
+    """Read orders from existing `orders` Firestore collection where `seller_id == company_id`."""
     db = _db()
     if db is not None:
         try:
-            docs = db.collection("seller_orders").where("company_id", "==", company_id).stream()
-            items = [doc.to_dict() for doc in docs if doc.exists]
+            docs = db.collection("orders").where("seller_id", "==", company_id).stream()
+            items = []
+            for doc in docs:
+                if not doc.exists:
+                    continue
+                data = doc.to_dict() or {}
+                total = data.get("total")
+                if total is None and data.get("total_cents") is not None:
+                    total = round(float(data["total_cents"]) / 100.0, 2)
+                first_item = (data.get("items") or [{}])[0]
+                items.append(
+                    {
+                        "id": data.get("order_id") or doc.id,
+                        "appliance": data.get("appliance") or first_item.get("title") or "Marketplace Order",
+                        "part_needed": data.get("part_needed") or first_item.get("title") or "OEM Part",
+                        "sku": data.get("sku") or first_item.get("product_id") or "",
+                        "customer": data.get("customer") or data.get("uid") or "Buyer",
+                        "total": float(total or 0.0),
+                        "status": data.get("status") or "Pending Dispatch",
+                        "created_at": str(data.get("created_at") or ""),
+                    }
+                )
             if items:
                 _company_orders[company_id] = items
                 return items
@@ -468,18 +535,21 @@ def _save_order_doc(company_id: str, order: dict[str, Any]) -> None:
     db = _db()
     if db is not None:
         try:
-            db.collection("seller_orders").document(order["id"]).set({**order, "company_id": company_id})
+            db.collection("orders").document(order["id"]).set(
+                {**order, "seller_id": company_id}, merge=True
+            )
         except Exception:
             pass
 
 
 def _load_company_brands(company_id: str) -> list[str]:
+    """Read `compatibility_brands` stored directly on `partners/{company_id}`."""
     db = _db()
     if db is not None:
         try:
-            snap = db.collection("seller_brands").document(company_id).get()
+            snap = db.collection("partners").document(company_id).get()
             if snap.exists:
-                brands = (snap.to_dict() or {}).get("brands") or []
+                brands = (snap.to_dict() or {}).get("compatibility_brands") or []
                 _company_brands[company_id] = list(brands)
                 return list(brands)
         except Exception:
@@ -492,7 +562,9 @@ def _save_company_brands(company_id: str, brands: list[str]) -> None:
     db = _db()
     if db is not None:
         try:
-            db.collection("seller_brands").document(company_id).set({"company_id": company_id, "brands": brands})
+            db.collection("partners").document(company_id).set(
+                {"compatibility_brands": brands}, merge=True
+            )
         except Exception:
             pass
 
@@ -606,7 +678,15 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
             db = _db()
             if db is not None:
                 try:
-                    db.collection("companies").document(company_id).set(company)
+                    db.collection("partners").document(company_id).set(
+                        {
+                            **company,
+                            "name": company["legal_name"],
+                            "active": True,
+                            "commission_pct": 0.08 if company["partner_tier"] == 1 else 0.12,
+                        },
+                        merge=True,
+                    )
                 except Exception:
                     pass
 
@@ -668,7 +748,7 @@ async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
         db = _db()
         if db is not None:
             try:
-                csnap = db.collection("companies").document(seller["company_id"]).get()
+                csnap = db.collection("partners").document(seller["company_id"]).get()
                 if csnap.exists:
                     company = csnap.to_dict()
                     if company:

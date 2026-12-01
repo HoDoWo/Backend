@@ -232,11 +232,30 @@ class SellerLoginRequest(BaseModel):
     password: str
 
 
+class ProductMediaItem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=80)
+    url: str = Field(..., min_length=1)
+    label: str = Field(default="Product Media", max_length=80)
+    media_type: Literal["image", "schematic", "video"] = "image"
+    is_primary: bool = False
+
+
+class ProductDraftStep1Request(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    draft_id: Optional[str] = Field(default=None, max_length=80)
+    title: str = Field(..., min_length=3, max_length=120)
+    listing_kind: Literal["replacement", "appliance", "accessory"] = "replacement"
+    description: str = Field(default="", max_length=5000)
+    media: list[ProductMediaItem] = Field(default_factory=list, max_length=8)
+
+
 class ProductCreateRequest(BaseModel):
     company_id: str = Field(..., min_length=1, max_length=120)
     title: str = Field(..., min_length=2, max_length=200)
     sku: str = Field(..., min_length=2, max_length=80)
     category: str = Field(..., min_length=2, max_length=120)
+    listing_kind: Literal["replacement", "appliance", "accessory"] = "replacement"
+    description: str = Field(default="", max_length=5000)
     compatibility: str = Field(default="Universal")
     compatibility_note: str = Field(default="OEM Verified Fit")
     condition: str = Field(default="Brand New OEM")
@@ -246,6 +265,7 @@ class ProductCreateRequest(BaseModel):
     stock: int = Field(..., ge=0)
     warehouse_note: str = Field(default="Warehouse Central")
     image_url: Optional[str] = None
+    media: list[ProductMediaItem] = Field(default_factory=list, max_length=8)
 
 
 class ProductUpdateRequest(BaseModel):
@@ -253,12 +273,15 @@ class ProductUpdateRequest(BaseModel):
     title: Optional[str] = None
     sku: Optional[str] = None
     category: Optional[str] = None
+    listing_kind: Optional[Literal["replacement", "appliance", "accessory"]] = None
+    description: Optional[str] = None
     compatibility: Optional[str] = None
     compatibility_note: Optional[str] = None
     condition: Optional[str] = None
     price: Optional[float] = Field(default=None, gt=0)
     stock: Optional[int] = Field(default=None, ge=0)
-    status: Optional[Literal["Active", "Paused", "Low Stock", "Out of Stock"]] = None
+    status: Optional[Literal["Active", "Paused", "Low Stock", "Out of Stock", "Draft"]] = None
+    media: Optional[list[ProductMediaItem]] = Field(default=None, max_length=8)
 
 
 class BatchProductIdsRequest(BaseModel):
@@ -268,6 +291,8 @@ class BatchProductIdsRequest(BaseModel):
 
 
 def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
+    if current_status == "Draft":
+        return "Draft"
     if current_status == "Paused":
         return "Paused"
     if stock <= 0:
@@ -275,6 +300,28 @@ def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
     if stock <= 10:
         return "Low Stock"
     return "Active"
+
+
+_CLASSIFICATION_DEFAULTS: dict[str, dict[str, str]] = {
+    "replacement": {
+        "badge": "OEM Replacement",
+        "badge_style": "secondary",
+        "condition": "Brand New OEM",
+        "category": "Water Circulation & Drain Modules",
+    },
+    "appliance": {
+        "badge": "Full Device",
+        "badge_style": "primary",
+        "condition": "Factory Boxed",
+        "category": "Major Household Appliances",
+    },
+    "accessory": {
+        "badge": "Care Kit",
+        "badge_style": "tertiary",
+        "condition": "Brand New OEM",
+        "category": "Cleaning & Decalcification Solutions",
+    },
+}
 
 
 def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
@@ -415,9 +462,14 @@ async def list_seller_products(
 
     total_count = len(products)
     active_count = sum(1 for p in products if p["status"] == "Active")
-    low_stock_count = sum(1 for p in products if p["status"] == "Low Stock" or (0 < p["stock"] <= 10))
-    out_of_stock_count = sum(1 for p in products if p["stock"] <= 0 or p["status"] == "Out of Stock")
-    total_stock_units = sum(p["stock"] for p in products)
+    draft_count = sum(1 for p in products if p["status"] == "Draft")
+    low_stock_count = sum(
+        1 for p in products if p["status"] != "Draft" and (p["status"] == "Low Stock" or (0 < p["stock"] <= 10))
+    )
+    out_of_stock_count = sum(
+        1 for p in products if p["status"] != "Draft" and (p["stock"] <= 0 or p["status"] == "Out of Stock")
+    )
+    total_stock_units = sum(p["stock"] for p in products if p["status"] != "Draft")
     monthly_sales = sum(p["sales"] * p["price"] for p in products)
 
     filtered = products
@@ -446,6 +498,7 @@ async def list_seller_products(
         "kpis": {
             "total_listings": total_count,
             "active_count": active_count,
+            "draft_count": draft_count,
             "low_stock_count": low_stock_count,
             "out_of_stock_count": out_of_stock_count,
             "total_stock_units": total_stock_units,
@@ -455,6 +508,72 @@ async def list_seller_products(
         },
         "categories": sorted(list({p["category"] for p in products})),
     }
+
+
+@sellers_router.post("/products/draft", status_code=201)
+async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, Any]:
+    """Create or update a Step 1 (Basics & Media) product draft."""
+    products = _ensure_company_seed(req.company_id)
+    defaults = _CLASSIFICATION_DEFAULTS[req.listing_kind]
+    media_dicts = [m.model_dump() for m in req.media]
+    primary = next((m for m in media_dicts if m.get("is_primary")), media_dicts[0] if media_dicts else None)
+    primary_url = (
+        primary["url"]
+        if primary
+        else "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE"
+    )
+
+    if req.draft_id:
+        existing = next((p for p in products if p["id"] == req.draft_id), None)
+        if existing:
+            existing["title"] = req.title.strip()
+            existing["listing_kind"] = req.listing_kind
+            existing["description"] = req.description.strip()
+            existing["media"] = media_dicts
+            existing["image_url"] = primary_url
+            existing["badge"] = defaults["badge"]
+            existing["badge_style"] = defaults["badge_style"]
+            existing["condition"] = defaults["condition"]
+            existing["category"] = defaults["category"]
+            existing["step_completed"] = max(existing.get("step_completed", 1), 1)
+            return {"success": True, "draft": existing}
+
+    draft_id = f"draft-{uuid.uuid4().hex[:6]}"
+    draft = {
+        "id": draft_id,
+        "company_id": req.company_id,
+        "badge": defaults["badge"],
+        "badge_style": defaults["badge_style"],
+        "sku": f"DRAFT-{draft_id.split('-')[1].upper()}",
+        "title": req.title.strip(),
+        "category": defaults["category"],
+        "listing_kind": req.listing_kind,
+        "description": req.description.strip(),
+        "compatibility": "Pending Step 2",
+        "compatibility_note": "Complete Step 2 to link E-Nr models",
+        "condition": defaults["condition"],
+        "price": 0.0,
+        "price_note": "Pending Step 3",
+        "stock": 0,
+        "warehouse_note": "Draft — Step 1 saved",
+        "sales": 0,
+        "status": "Draft",
+        "step_completed": 1,
+        "image_url": primary_url,
+        "media": media_dicts,
+    }
+    products.insert(0, draft)
+    return {"success": True, "draft": draft}
+
+
+@sellers_router.get("/products/{product_id}")
+async def get_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Fetch a single product or draft by ID."""
+    products = _ensure_company_seed(company_id)
+    target = next((p for p in products if p["id"] == product_id), None)
+    if not target:
+        raise fastapi.HTTPException(status_code=404, detail="Product not found.")
+    return {"product": target}
 
 
 @sellers_router.post("/products", status_code=201)
@@ -471,6 +590,8 @@ async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
         "sku": req.sku.strip(),
         "title": req.title.strip(),
         "category": req.category.strip(),
+        "listing_kind": req.listing_kind,
+        "description": req.description.strip(),
         "compatibility": req.compatibility.strip(),
         "compatibility_note": req.compatibility_note.strip(),
         "condition": req.condition.strip(),
@@ -482,6 +603,7 @@ async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
         "status": status,
         "image_url": req.image_url
         or "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
+        "media": [m.model_dump() for m in req.media],
     }
     products.insert(0, product)
     return {"success": True, "product": product}

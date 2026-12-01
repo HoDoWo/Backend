@@ -21,7 +21,7 @@ are declared in [firestore.indexes.json](../../../../../firestore.indexes.json).
 
 | Service | Tables Owned | ORM Framework | Caching | Notes |
 |---|---|---|---|---|
-| FastAPI marketplace service | `companies`, `official_sellers`, `partners`, `partner_products`, `parts`, `part_compatibility`, `listings`, `carts`, `orders` | None; Firebase Admin Firestore SDK | None | Official enterprise sellers & companies, backend/admin catalogue writes; user listing writes are owner-scoped |
+| FastAPI marketplace service | `companies`, `official_sellers`, `partners`, `partner_products`, `parts`, `part_compatibility`, `listings`, `carts`, `orders`, `reviews` | None; Firebase Admin Firestore SDK | None | Official enterprise sellers & companies, backend/admin catalogue writes; user listing writes are owner-scoped |
 | Android marketplace client | No authoritative collections; uploads media to `marketplace/<uid>` | None; Firebase client SDK and OkHttp | None | Search and listing mutations use backend API; media is uploaded before listing creation |
 | Android app (user data) | `users/<uid>` and its subcollections (`appliances`, `chats`, `manuals`, `bookmarks`, `ratings`), `ratings` | None; Firebase client SDK | Firestore offline cache on the phone | Only the owner reads and writes them, so profile, appliances and chats follow the user to a new phone |
 | Firebase Storage | Marketplace images, profile photos, chat photos | None | None | Authenticated users may write only to their own `marketplace/<uid>` and `users/<uid>` paths; images only, up to 10 MB |
@@ -38,7 +38,9 @@ subcollections.
 erDiagram
     COMPANY ||--o{ OFFICIAL_SELLER : "employs"
     COMPANY ||--o{ PARTNER_PRODUCT : "supplies"
+    COMPANY ||--o{ REVIEW : "receives"
     PARTNER ||--o{ PARTNER_PRODUCT : "publishes"
+    PARTNER_PRODUCT ||--o{ REVIEW : "has"
     PARTNER_PRODUCT }o--o{ PART : "may include"
     PART }o--o{ PART_COMPATIBILITY : "matches"
     LISTING }o--|| USER : "owned by"
@@ -68,6 +70,15 @@ erDiagram
         string email
         string phone
         string role
+    }
+    REVIEW {
+        string id PK
+        string company_id FK
+        string product_id FK
+        string product_type
+        string author_name
+        int rating
+        string text
     }
     PART {
         string id PK

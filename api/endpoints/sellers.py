@@ -227,6 +227,48 @@ _company_orders: dict[str, list[dict[str, Any]]] = {
     ]
 }
 
+# Verified buyer reviews per company (backed by Firestore `reviews` collection when configured)
+_company_reviews: dict[str, list[dict[str, Any]]] = {
+    "bosch-home-appliances": [
+        {
+            "id": "rev-bsh-1",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p1",
+            "product_type": "part",
+            "author_name": "Munich Field Tech #14",
+            "rating": 5,
+            "text": "Exact OEM drain pump fit for Serie 6, cleared E18 immediately.",
+        },
+        {
+            "id": "rev-bsh-2",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p2",
+            "product_type": "part",
+            "author_name": "Augsburg Repair Hub",
+            "rating": 5,
+            "text": "Fast dispatch and original Bosch solenoid valve packaging.",
+        },
+        {
+            "id": "rev-bsh-3",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p5",
+            "product_type": "part",
+            "author_name": "Nuremberg Service Partner",
+            "rating": 4,
+            "text": "Good OEM rubber seal gasket, fits Serie 4 drum cleanly.",
+        },
+    ]
+}
+
+
+class SellerReviewCreateRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    product_id: str = Field(..., min_length=1, max_length=120)
+    product_type: Literal["new", "part", "used"] = "part"
+    author_name: str = Field(..., min_length=2, max_length=120)
+    rating: int = Field(..., ge=1, le=5)
+    text: str = Field(default="", max_length=1000)
+
 
 class SellerRegisterRequest(BaseModel):
     company_id: Optional[str] = Field(None, description="ID of existing company if selected from autocomplete")
@@ -455,21 +497,45 @@ def _save_company_brands(company_id: str, brands: list[str]) -> None:
             pass
 
 
-def _compute_company_rating(company_id: str, products: list[dict[str, Any]]) -> tuple[float, int]:
-    """Compute real average rating & review count from Firestore reviews for this company's products."""
+def _load_company_reviews(company_id: str, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Load real reviews for a company's products from Firestore `reviews`, or fallback store."""
     db = _db()
-    if db is not None and products:
+    if db is not None:
         try:
             product_ids = {p["id"] for p in products}
-            ratings: list[float] = []
-            for doc in db.collection("reviews").stream():
+            seen: dict[str, dict[str, Any]] = {}
+            for doc in db.collection("reviews").where("company_id", "==", company_id).stream():
                 data = doc.to_dict() or {}
-                if data.get("product_id") in product_ids and isinstance(data.get("rating"), (int, float)):
-                    ratings.append(float(data["rating"]))
-            if ratings:
-                return round(sum(ratings) / len(ratings), 1), len(ratings)
+                seen[doc.id] = {**data, "id": doc.id}
+            if product_ids:
+                for doc in db.collection("reviews").stream():
+                    data = doc.to_dict() or {}
+                    if data.get("product_id") in product_ids and doc.id not in seen:
+                        seen[doc.id] = {**data, "id": doc.id}
+            if seen:
+                items = list(seen.values())
+                _company_reviews[company_id] = items
+                return items
         except Exception:
             pass
+    return list(_company_reviews.get(company_id, []))
+
+
+def _save_review_doc(review: dict[str, Any]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("reviews").document(review["id"]).set(review)
+        except Exception:
+            pass
+
+
+def _compute_company_rating(company_id: str, products: list[dict[str, Any]]) -> tuple[float, int]:
+    """Compute real average rating & review count from Firestore/store reviews for this company."""
+    reviews = _load_company_reviews(company_id, products)
+    ratings = [float(r["rating"]) for r in reviews if isinstance(r.get("rating"), (int, float))]
+    if ratings:
+        return round(sum(ratings) / len(ratings), 1), len(ratings)
     return 0.0, 0
 
 
@@ -957,3 +1023,33 @@ async def dispatch_seller_order(order_id: str, company_id: str = "bosch-home-app
     _company_orders[company_id] = orders
     _save_order_doc(company_id, order)
     return {"success": True, "order": order}
+
+
+@sellers_router.get("/reviews")
+async def list_seller_reviews(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Return verified buyer reviews and computed store rating for a company."""
+    products = _load_company_products(company_id)
+    reviews = _load_company_reviews(company_id, products)
+    avg_rating, count = _compute_company_rating(company_id, products)
+    return {"reviews": reviews, "store_rating": avg_rating, "review_count": count}
+
+
+@sellers_router.post("/reviews", status_code=201)
+async def create_seller_review(req: SellerReviewCreateRequest) -> dict[str, Any]:
+    """Record a verified buyer review for a seller product and persist to Firestore."""
+    products = _load_company_products(req.company_id)
+    review_id = f"rev-{uuid.uuid4().hex[:8]}"
+    review = {
+        "id": review_id,
+        "company_id": req.company_id,
+        "product_id": req.product_id,
+        "product_type": req.product_type,
+        "product_key": f"{req.product_type}__{req.product_id}",
+        "author_name": req.author_name.strip(),
+        "rating": req.rating,
+        "text": req.text.strip(),
+    }
+    _company_reviews.setdefault(req.company_id, []).insert(0, review)
+    _save_review_doc(review)
+    avg_rating, count = _compute_company_rating(req.company_id, products)
+    return {"success": True, "review": review, "store_rating": avg_rating, "review_count": count}

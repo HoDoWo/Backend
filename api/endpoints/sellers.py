@@ -13,6 +13,7 @@ Business model:
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any, Literal, Optional
 
@@ -20,6 +21,18 @@ import fastapi
 from pydantic import BaseModel, Field
 
 sellers_router = fastapi.APIRouter(prefix="/api/sellers", tags=["official sellers"])
+
+
+def _db():
+    """Return Firestore client when Firebase env vars are configured, else None."""
+    try:
+        if not os.getenv("FIREBASE_PROJECT_ID", "").strip() and not os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip():
+            return None
+        import firebase_store
+
+        return firebase_store.get_firestore_client()
+    except Exception:
+        return None
 
 # Seed companies registry to provide immediate autofill for verified partners like Bosch
 INITIAL_COMPANIES: list[dict[str, Any]] = [
@@ -362,6 +375,104 @@ def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
 _company_brands: dict[str, list[str]] = {}
 
 
+def _load_company_products(company_id: str) -> list[dict[str, Any]]:
+    db = _db()
+    if db is not None:
+        try:
+            docs = db.collection("seller_products").where("company_id", "==", company_id).stream()
+            items = [doc.to_dict() for doc in docs if doc.exists]
+            if items:
+                _company_products[company_id] = items
+                return items
+        except Exception:
+            pass
+    return list(_ensure_company_seed(company_id))
+
+
+def _save_product_doc(product: dict[str, Any]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("seller_products").document(product["id"]).set(product)
+        except Exception:
+            pass
+
+
+def _delete_product_doc(product_id: str) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("seller_products").document(product_id).delete()
+        except Exception:
+            pass
+
+
+def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
+    db = _db()
+    if db is not None:
+        try:
+            docs = db.collection("seller_orders").where("company_id", "==", company_id).stream()
+            items = [doc.to_dict() for doc in docs if doc.exists]
+            if items:
+                _company_orders[company_id] = items
+                return items
+        except Exception:
+            pass
+    _ensure_company_seed(company_id)
+    return list(_company_orders.get(company_id, []))
+
+
+def _save_order_doc(company_id: str, order: dict[str, Any]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("seller_orders").document(order["id"]).set({**order, "company_id": company_id})
+        except Exception:
+            pass
+
+
+def _load_company_brands(company_id: str) -> list[str]:
+    db = _db()
+    if db is not None:
+        try:
+            snap = db.collection("seller_brands").document(company_id).get()
+            if snap.exists:
+                brands = (snap.to_dict() or {}).get("brands") or []
+                _company_brands[company_id] = list(brands)
+                return list(brands)
+        except Exception:
+            pass
+    _ensure_company_seed(company_id)
+    return list(_company_brands.get(company_id, []))
+
+
+def _save_company_brands(company_id: str, brands: list[str]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("seller_brands").document(company_id).set({"company_id": company_id, "brands": brands})
+        except Exception:
+            pass
+
+
+def _compute_company_rating(company_id: str, products: list[dict[str, Any]]) -> tuple[float, int]:
+    """Compute real average rating & review count from Firestore reviews for this company's products."""
+    db = _db()
+    if db is not None and products:
+        try:
+            product_ids = {p["id"] for p in products}
+            ratings: list[float] = []
+            for doc in db.collection("reviews").stream():
+                data = doc.to_dict() or {}
+                if data.get("product_id") in product_ids and isinstance(data.get("rating"), (int, float)):
+                    ratings.append(float(data["rating"]))
+            if ratings:
+                return round(sum(ratings) / len(ratings), 1), len(ratings)
+        except Exception:
+            pass
+    return 0.0, 0
+
+
 @sellers_router.get("/companies")
 async def list_companies(q: Optional[str] = None) -> dict[str, Any]:
     """Return registered companies for the seller registration autocomplete."""
@@ -426,6 +537,12 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
             }
             _registered_companies[company_id] = company
             _ensure_company_seed(company_id)
+            db = _db()
+            if db is not None:
+                try:
+                    db.collection("companies").document(company_id).set(company)
+                except Exception:
+                    pass
 
     seller_id = str(uuid.uuid4().int)[:4]
     seller_data = {
@@ -438,6 +555,12 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
         "password": req.password,
     }
     _registered_sellers[email_clean] = seller_data
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("official_sellers").document(email_clean).set(seller_data)
+        except Exception:
+            pass
 
     return {
         "success": True,
@@ -459,11 +582,35 @@ async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
     """Authenticate an official seller person and return their profile with company details."""
     email_clean = req.email.lower().strip()
     seller = _registered_sellers.get(email_clean)
+    if not seller:
+        db = _db()
+        if db is not None:
+            try:
+                snap = db.collection("official_sellers").document(email_clean).get()
+                if snap.exists:
+                    seller = snap.to_dict()
+                    if seller:
+                        _registered_sellers[email_clean] = seller
+            except Exception:
+                pass
 
     if not seller or seller["password"] != req.password:
         raise fastapi.HTTPException(status_code=401, detail="Invalid business email or password.")
 
-    company = _registered_companies.get(seller["company_id"]) or INITIAL_COMPANIES[0]
+    company = _registered_companies.get(seller["company_id"])
+    if not company:
+        db = _db()
+        if db is not None:
+            try:
+                csnap = db.collection("companies").document(seller["company_id"]).get()
+                if csnap.exists:
+                    company = csnap.to_dict()
+                    if company:
+                        _registered_companies[seller["company_id"]] = company
+            except Exception:
+                pass
+    if not company:
+        company = INITIAL_COMPANIES[0]
 
     return {
         "success": True,
@@ -488,7 +635,8 @@ async def list_seller_products(
     status: Optional[str] = None,
 ) -> dict[str, Any]:
     """Return products belonging to the seller's company with live KPIs."""
-    products = list(_ensure_company_seed(company_id))
+    products = _load_company_products(company_id)
+    orders = _load_company_orders(company_id)
 
     total_count = len(products)
     active_count = sum(1 for p in products if p["status"] == "Active")
@@ -500,7 +648,10 @@ async def list_seller_products(
         1 for p in products if p["status"] != "Draft" and (p["stock"] <= 0 or p["status"] == "Out of Stock")
     )
     total_stock_units = sum(p["stock"] for p in products if p["status"] != "Draft")
-    monthly_sales = sum(p["sales"] * p["price"] for p in products)
+    total_units_sold = sum(p.get("sales", 0) for p in products)
+    monthly_sales = sum(p.get("sales", 0) * p.get("price", 0) for p in products)
+    pending_orders_count = sum(1 for o in orders if o.get("status") != "Dispatched")
+    store_rating, review_count = _compute_company_rating(company_id, products)
 
     filtered = products
     if q and q.strip():
@@ -532,33 +683,37 @@ async def list_seller_products(
             "low_stock_count": low_stock_count,
             "out_of_stock_count": out_of_stock_count,
             "total_stock_units": total_stock_units,
+            "total_units_sold": total_units_sold,
             "monthly_sales": round(monthly_sales, 2),
-            "store_rating": 4.9,
-            "review_count": 1248,
+            "pending_orders_count": pending_orders_count,
+            "order_count": len(orders),
+            "store_rating": store_rating,
+            "review_count": review_count,
         },
-        "categories": sorted(list({p["category"] for p in products})),
+        "categories": sorted(list({p["category"] for p in products if p.get("category")})),
+        "conditions": sorted(list({p["condition"] for p in products if p.get("condition")})),
     }
 
 
 @sellers_router.get("/brands")
 async def list_compatibility_brands(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Return user-created compatibility brands for this company."""
-    _ensure_company_seed(company_id)
-    return {"brands": list(_company_brands.get(company_id, []))}
+    return {"brands": _load_company_brands(company_id)}
 
 
 @sellers_router.post("/brands", status_code=201)
 async def create_compatibility_brand(req: BrandCreateRequest) -> dict[str, Any]:
     """Save a new compatibility brand for this company so it is selectable next time."""
-    _ensure_company_seed(req.company_id)
+    brands = _load_company_brands(req.company_id)
     clean_name = req.name.strip()
     if not clean_name:
         raise fastapi.HTTPException(status_code=422, detail="Brand name cannot be empty.")
-    brands = _company_brands[req.company_id]
     existing = next((b for b in brands if b.lower() == clean_name.lower()), None)
     if existing:
         return {"success": True, "brand": existing, "brands": list(brands)}
     brands.append(clean_name)
+    _company_brands[req.company_id] = brands
+    _save_company_brands(req.company_id, brands)
     return {"success": True, "brand": clean_name, "brands": list(brands)}
 
 
@@ -628,6 +783,7 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
             existing["condition"] = defaults["condition"]
             existing["category"] = defaults["category"]
             _apply_step2_fields(existing)
+            _save_product_doc(existing)
             return {"success": True, "draft": existing}
 
     draft_id = f"draft-{uuid.uuid4().hex[:6]}"
@@ -662,13 +818,14 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
     }
     _apply_step2_fields(draft)
     products.insert(0, draft)
+    _save_product_doc(draft)
     return {"success": True, "draft": draft}
 
 
 @sellers_router.get("/products/{product_id}")
 async def get_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Fetch a single product or draft by ID."""
-    products = _ensure_company_seed(company_id)
+    products = _load_company_products(company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
@@ -705,13 +862,14 @@ async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
         "media": [m.model_dump() for m in req.media],
     }
     products.insert(0, product)
+    _save_product_doc(product)
     return {"success": True, "product": product}
 
 
 @sellers_router.patch("/products/{product_id}")
 async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> dict[str, Any]:
     """Update a product's details, stock, price, or active/paused status."""
-    products = _ensure_company_seed(req.company_id)
+    products = _load_company_products(req.company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
@@ -730,6 +888,7 @@ async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> d
         elif target["warehouse_note"] in ("Reorder suggested", "Out of stock"):
             target["warehouse_note"] = "Warehouse Central"
 
+    _save_product_doc(target)
     return {"success": True, "product": target}
 
 
@@ -741,6 +900,7 @@ async def delete_seller_product(product_id: str, company_id: str = "bosch-home-a
     if idx is None:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
     removed = products.pop(idx)
+    _delete_product_doc(removed["id"])
     return {"success": True, "deleted_id": removed["id"]}
 
 
@@ -751,19 +911,22 @@ async def batch_delete_products(req: BatchProductIdsRequest) -> dict[str, Any]:
     ids_set = set(req.product_ids)
     before = len(products)
     _company_products[req.company_id] = [p for p in products if p["id"] not in ids_set]
+    for pid in ids_set:
+        _delete_product_doc(pid)
     return {"success": True, "deleted_count": before - len(_company_products[req.company_id])}
 
 
 @sellers_router.post("/products/batch-status")
 async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
     """Update status (e.g. Pause All / Activate All) for selected products."""
-    products = _ensure_company_seed(req.company_id)
+    products = _load_company_products(req.company_id)
     ids_set = set(req.product_ids)
     new_status = req.status or "Paused"
     updated = 0
     for p in products:
         if p["id"] in ids_set:
             p["status"] = new_status if new_status == "Paused" else _compute_status(p["stock"], "Active")
+            _save_product_doc(p)
             updated += 1
     return {"success": True, "updated_count": updated}
 
@@ -771,16 +934,17 @@ async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
 @sellers_router.get("/orders")
 async def list_seller_orders(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Return repair orders matched to the seller's company."""
-    _ensure_company_seed(company_id)
-    return {"orders": _company_orders[company_id]}
+    return {"orders": _load_company_orders(company_id)}
 
 
 @sellers_router.patch("/orders/{order_id}")
 async def dispatch_seller_order(order_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Mark an order as Dispatched."""
-    _ensure_company_seed(company_id)
-    order = next((o for o in _company_orders[company_id] if o["id"] == order_id), None)
+    orders = _load_company_orders(company_id)
+    order = next((o for o in orders if o["id"] == order_id), None)
     if not order:
         raise fastapi.HTTPException(status_code=404, detail="Order not found.")
     order["status"] = "Dispatched"
+    _company_orders[company_id] = orders
+    _save_order_doc(company_id, order)
     return {"success": True, "order": order}

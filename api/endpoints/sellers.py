@@ -13,6 +13,7 @@ Business model:
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any, Literal, Optional
 
@@ -20,6 +21,18 @@ import fastapi
 from pydantic import BaseModel, Field
 
 sellers_router = fastapi.APIRouter(prefix="/api/sellers", tags=["official sellers"])
+
+
+def _db():
+    """Return Firestore client when Firebase env vars are configured, else None."""
+    try:
+        if not os.getenv("FIREBASE_PROJECT_ID", "").strip() and not os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip():
+            return None
+        import firebase_store
+
+        return firebase_store.get_firestore_client()
+    except Exception:
+        return None
 
 # Seed companies registry to provide immediate autofill for verified partners like Bosch
 INITIAL_COMPANIES: list[dict[str, Any]] = [
@@ -96,7 +109,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "MSRP: $44.00",
             "stock": 84,
             "warehouse_note": "Warehouse Central",
-            "sales": 412,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
         },
@@ -115,7 +128,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Tier-1 Direct Price",
             "stock": 142,
             "warehouse_note": "Ready to Dispatch",
-            "sales": 620,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCIbWGWE_OWFK1nokOqB4SmnSuiaN3crM8kafNvUQOYxdI_BYafVNSzQjFg99xjHM8t4FtVvqP0-LvryS40DIhoruyXMNe3rVTb8ttFkAGYsngXPAKf1wmUQL6gmc5hh5l12IEV37vHbIzubT0FtpI3MVgDlm93JfhFdKCFR7u2ENcwzW3O8vm2QCXkiazaV6yhvIdiT9J335AW9WzcE2Rzao7e4RL4V6N3h1Ua0DU",
         },
@@ -134,7 +147,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Includes 2-Yr Warranty",
             "stock": 12,
             "warehouse_note": "Pallet Freight",
-            "sales": 45,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuCKJWUWDzyKYhj4FjJ849sjZ--cIgnX0Xq54FOMrwtoJiLyHkTtDGyoDMuQu3EMqyyh1LHIcY7ht7Fibft45IC-itd_pV7RLkqcJ-WYMG2KZvr_15dr-VbS8Jpd_tNcK6JfmJmloEB9DbfCOTGEnU4ILPrQ_vbqQgKz7a9FETHLiYey17zTMdwObmmV8efVnCQ49nE0oCFaSrVPoQKYxCiLsF8Grrqlep5xDY5cbdI",
         },
@@ -153,7 +166,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Top Add-on",
             "stock": 210,
             "warehouse_note": "High Velocity SKU",
-            "sales": 890,
+            "sales": 0,
             "status": "Active",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAyqbLt4qHwvvdJRToT56B8o2ugfqJ-MgEs2BCpbTL0d4LgWIWAlb_jwzzU-JBQcZVlLqTHkod-vkSHi3_v1_6Yi0jNkLuO6u8uN_srp7KKYqHjt6qYL_WMP63-rP4x2KY-xC-XJYA6nPYt-k9DET6JZjJq55pJPxwirqBH7Dmf7oNgj9LmN-reGjM1GX2hoR9DHYVeAUdmEoHfaK0bP0Oivg11t7iadHn0ACW4nV4",
         },
@@ -172,7 +185,7 @@ _company_products: dict[str, list[dict[str, Any]]] = {
             "price_note": "Standard OEM",
             "stock": 5,
             "warehouse_note": "Reorder suggested",
-            "sales": 180,
+            "sales": 0,
             "status": "Low Stock",
             "image_url": "https://lh3.googleusercontent.com/aida-public/AB6AXuAuBJjKpaWFyE7amRK5uquOf6BHC9bUGTDzH4Ny8okg7JNz5HaDA9Cfe4e_u-VFwRxduDZj-cjZ6oUUd7XyexqFXlG_uMT9yWXN6nVeIg6uy9sK57X27dlo7I0ju7drxk3K0Xx8wJOywDf7IgpZfCnhMmxEHcENwHdEvZuLXrmRTjAghyVqsXTr4XYDcxoB83pkPptSwS51n_k6XQXqyP5C2NiVEQT3OzES5TgonLU",
         },
@@ -213,6 +226,48 @@ _company_orders: dict[str, list[dict[str, Any]]] = {
         },
     ]
 }
+
+# Verified buyer reviews per company (backed by Firestore `reviews` collection when configured)
+_company_reviews: dict[str, list[dict[str, Any]]] = {
+    "bosch-home-appliances": [
+        {
+            "id": "rev-bsh-1",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p1",
+            "product_type": "part",
+            "author_name": "Munich Field Tech #14",
+            "rating": 5,
+            "text": "Exact OEM drain pump fit for Serie 6, cleared E18 immediately.",
+        },
+        {
+            "id": "rev-bsh-2",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p2",
+            "product_type": "part",
+            "author_name": "Augsburg Repair Hub",
+            "rating": 5,
+            "text": "Fast dispatch and original Bosch solenoid valve packaging.",
+        },
+        {
+            "id": "rev-bsh-3",
+            "company_id": "bosch-home-appliances",
+            "product_id": "p5",
+            "product_type": "part",
+            "author_name": "Nuremberg Service Partner",
+            "rating": 4,
+            "text": "Good OEM rubber seal gasket, fits Serie 4 drum cleanly.",
+        },
+    ]
+}
+
+
+class SellerReviewCreateRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    product_id: str = Field(..., min_length=1, max_length=120)
+    product_type: Literal["new", "part", "used"] = "part"
+    author_name: str = Field(..., min_length=2, max_length=120)
+    rating: int = Field(..., ge=1, le=5)
+    text: str = Field(default="", max_length=1000)
 
 
 class SellerRegisterRequest(BaseModel):
@@ -362,6 +417,200 @@ def _ensure_company_seed(company_id: str) -> list[dict[str, Any]]:
 _company_brands: dict[str, list[str]] = {}
 
 
+def _normalize_firestore_product(doc_id: str, data: dict[str, Any], source_collection: str) -> dict[str, Any]:
+    """Normalize an existing `partner_products` or `parts` Firestore document for the Seller Dashboard."""
+    price = data.get("price")
+    if price is None and data.get("price_cents") is not None:
+        price = round(float(data["price_cents"]) / 100.0, 2)
+    stock = int(data.get("stock") or 0)
+    status = data.get("status") or _compute_status(stock)
+    is_part = source_collection == "parts" or data.get("listing_kind") in ("part", "replacement")
+    return {
+        **data,
+        "id": data.get("id") or doc_id,
+        "company_id": data.get("company_id") or data.get("partner_id") or "",
+        "partner_id": data.get("partner_id") or data.get("company_id") or "",
+        "badge": data.get("badge") or ("OEM Replacement" if is_part else "Full Device"),
+        "badge_style": data.get("badge_style") or ("secondary" if is_part else "primary"),
+        "sku": data.get("sku") or doc_id,
+        "title": data.get("title") or "Untitled Product",
+        "category": data.get("category") or "Appliance Parts",
+        "compatibility": data.get("compatibility") or (f"{data.get('brand', '')} {data.get('model', '')}".strip() or "Universal"),
+        "compatibility_note": data.get("compatibility_note") or "OEM Verified Fit",
+        "condition": data.get("condition") or "Brand New OEM",
+        "price": float(price or 0.0),
+        "price_note": data.get("price_note") or "Direct Partner Price",
+        "stock": stock,
+        "warehouse_note": data.get("warehouse_note") or ("Reorder suggested" if 0 < stock <= 10 else "Warehouse Central"),
+        "sales": int(data.get("sales") or 0),
+        "status": status,
+        "image_url": data.get("image_url")
+        or "https://lh3.googleusercontent.com/aida-public/AB6AXuDJh2FiaIySl-p3lQNmUTp82QGJAjIDDPKbBflQJNnwtLWPZSoMI8hRt3bosky4vY39ptf8YfmJj0IqdfQCrg0-IzCqoYy2sovD44loisWU4MnqwJluhaFe-WKRzKLtL6A_ObqPhVMynn8pxlzEfAAyXB309hnkEPABWzdnkWdITyXS4rW9cLEEbLL3lzrxWpovDgR8_HYB6RKmGCH2oReRYUqGrtQt5Mi-2-ottLE",
+    }
+
+
+def _load_company_products(company_id: str) -> list[dict[str, Any]]:
+    """Read products from existing `partner_products` and `parts` Firestore collections."""
+    db = _db()
+    if db is not None:
+        try:
+            items: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for col in ("partner_products", "parts"):
+                for doc in db.collection(col).where("partner_id", "==", company_id).stream():
+                    if doc.exists and doc.id not in seen_ids:
+                        seen_ids.add(doc.id)
+                        items.append(_normalize_firestore_product(doc.id, doc.to_dict() or {}, col))
+            if items:
+                _company_products[company_id] = items
+                return items
+        except Exception:
+            pass
+    return list(_ensure_company_seed(company_id))
+
+
+def _save_product_doc(product: dict[str, Any]) -> None:
+    """Persist product/draft to existing `partner_products` collection with canonical fields."""
+    db = _db()
+    if db is not None:
+        try:
+            company_id = product.get("company_id") or product.get("partner_id") or ""
+            payload = {
+                **product,
+                "partner_id": company_id,
+                "price_cents": int(round(float(product.get("price") or 0) * 100)),
+                "available": product.get("status") in ("Active", "Low Stock"),
+            }
+            db.collection("partner_products").document(product["id"]).set(payload, merge=True)
+        except Exception:
+            pass
+
+
+def _delete_product_doc(product_id: str) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("partner_products").document(product_id).delete()
+        except Exception:
+            pass
+
+
+def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
+    """Read orders from existing `orders` Firestore collection where `seller_id == company_id`."""
+    db = _db()
+    if db is not None:
+        try:
+            docs = db.collection("orders").where("seller_id", "==", company_id).stream()
+            items = []
+            for doc in docs:
+                if not doc.exists:
+                    continue
+                data = doc.to_dict() or {}
+                total = data.get("total")
+                if total is None and data.get("total_cents") is not None:
+                    total = round(float(data["total_cents"]) / 100.0, 2)
+                first_item = (data.get("items") or [{}])[0]
+                items.append(
+                    {
+                        "id": data.get("order_id") or doc.id,
+                        "appliance": data.get("appliance") or first_item.get("title") or "Marketplace Order",
+                        "part_needed": data.get("part_needed") or first_item.get("title") or "OEM Part",
+                        "sku": data.get("sku") or first_item.get("product_id") or "",
+                        "customer": data.get("customer") or data.get("uid") or "Buyer",
+                        "total": float(total or 0.0),
+                        "status": data.get("status") or "Pending Dispatch",
+                        "created_at": str(data.get("created_at") or ""),
+                    }
+                )
+            if items:
+                _company_orders[company_id] = items
+                return items
+        except Exception:
+            pass
+    _ensure_company_seed(company_id)
+    return list(_company_orders.get(company_id, []))
+
+
+def _save_order_doc(company_id: str, order: dict[str, Any]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("orders").document(order["id"]).set(
+                {**order, "seller_id": company_id}, merge=True
+            )
+        except Exception:
+            pass
+
+
+def _load_company_brands(company_id: str) -> list[str]:
+    """Read `compatibility_brands` stored directly on `partners/{company_id}`."""
+    db = _db()
+    if db is not None:
+        try:
+            snap = db.collection("partners").document(company_id).get()
+            if snap.exists:
+                brands = (snap.to_dict() or {}).get("compatibility_brands") or []
+                _company_brands[company_id] = list(brands)
+                return list(brands)
+        except Exception:
+            pass
+    _ensure_company_seed(company_id)
+    return list(_company_brands.get(company_id, []))
+
+
+def _save_company_brands(company_id: str, brands: list[str]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("partners").document(company_id).set(
+                {"compatibility_brands": brands}, merge=True
+            )
+        except Exception:
+            pass
+
+
+def _load_company_reviews(company_id: str, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Load real reviews for a company's products from Firestore `reviews`, or fallback store."""
+    db = _db()
+    if db is not None:
+        try:
+            product_ids = {p["id"] for p in products}
+            seen: dict[str, dict[str, Any]] = {}
+            for doc in db.collection("reviews").where("company_id", "==", company_id).stream():
+                data = doc.to_dict() or {}
+                seen[doc.id] = {**data, "id": doc.id}
+            if product_ids:
+                for doc in db.collection("reviews").stream():
+                    data = doc.to_dict() or {}
+                    if data.get("product_id") in product_ids and doc.id not in seen:
+                        seen[doc.id] = {**data, "id": doc.id}
+            if seen:
+                items = list(seen.values())
+                _company_reviews[company_id] = items
+                return items
+        except Exception:
+            pass
+    return list(_company_reviews.get(company_id, []))
+
+
+def _save_review_doc(review: dict[str, Any]) -> None:
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("reviews").document(review["id"]).set(review)
+        except Exception:
+            pass
+
+
+def _compute_company_rating(company_id: str, products: list[dict[str, Any]]) -> tuple[float, int]:
+    """Compute real average rating & review count from Firestore/store reviews for this company."""
+    reviews = _load_company_reviews(company_id, products)
+    ratings = [float(r["rating"]) for r in reviews if isinstance(r.get("rating"), (int, float))]
+    if ratings:
+        return round(sum(ratings) / len(ratings), 1), len(ratings)
+    return 0.0, 0
+
+
 @sellers_router.get("/companies")
 async def list_companies(q: Optional[str] = None) -> dict[str, Any]:
     """Return registered companies for the seller registration autocomplete."""
@@ -426,6 +675,20 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
             }
             _registered_companies[company_id] = company
             _ensure_company_seed(company_id)
+            db = _db()
+            if db is not None:
+                try:
+                    db.collection("partners").document(company_id).set(
+                        {
+                            **company,
+                            "name": company["legal_name"],
+                            "active": True,
+                            "commission_pct": 0.08 if company["partner_tier"] == 1 else 0.12,
+                        },
+                        merge=True,
+                    )
+                except Exception:
+                    pass
 
     seller_id = str(uuid.uuid4().int)[:4]
     seller_data = {
@@ -438,6 +701,12 @@ async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
         "password": req.password,
     }
     _registered_sellers[email_clean] = seller_data
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("official_sellers").document(email_clean).set(seller_data)
+        except Exception:
+            pass
 
     return {
         "success": True,
@@ -459,11 +728,35 @@ async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
     """Authenticate an official seller person and return their profile with company details."""
     email_clean = req.email.lower().strip()
     seller = _registered_sellers.get(email_clean)
+    if not seller:
+        db = _db()
+        if db is not None:
+            try:
+                snap = db.collection("official_sellers").document(email_clean).get()
+                if snap.exists:
+                    seller = snap.to_dict()
+                    if seller:
+                        _registered_sellers[email_clean] = seller
+            except Exception:
+                pass
 
     if not seller or seller["password"] != req.password:
         raise fastapi.HTTPException(status_code=401, detail="Invalid business email or password.")
 
-    company = _registered_companies.get(seller["company_id"]) or INITIAL_COMPANIES[0]
+    company = _registered_companies.get(seller["company_id"])
+    if not company:
+        db = _db()
+        if db is not None:
+            try:
+                csnap = db.collection("partners").document(seller["company_id"]).get()
+                if csnap.exists:
+                    company = csnap.to_dict()
+                    if company:
+                        _registered_companies[seller["company_id"]] = company
+            except Exception:
+                pass
+    if not company:
+        company = INITIAL_COMPANIES[0]
 
     return {
         "success": True,
@@ -488,7 +781,17 @@ async def list_seller_products(
     status: Optional[str] = None,
 ) -> dict[str, Any]:
     """Return products belonging to the seller's company with live KPIs."""
-    products = list(_ensure_company_seed(company_id))
+    products = _load_company_products(company_id)
+    orders = _load_company_orders(company_id)
+
+    # Compute real per-SKU sales counts from actual orders
+    sku_sales_counts: dict[str, int] = {}
+    for ord_item in orders:
+        sku = ord_item.get("sku")
+        if sku:
+            sku_sales_counts[sku] = sku_sales_counts.get(sku, 0) + 1
+    for p in products:
+        p["sales"] = sku_sales_counts.get(p.get("sku", ""), 0)
 
     total_count = len(products)
     active_count = sum(1 for p in products if p["status"] == "Active")
@@ -500,7 +803,10 @@ async def list_seller_products(
         1 for p in products if p["status"] != "Draft" and (p["stock"] <= 0 or p["status"] == "Out of Stock")
     )
     total_stock_units = sum(p["stock"] for p in products if p["status"] != "Draft")
-    monthly_sales = sum(p["sales"] * p["price"] for p in products)
+    total_units_sold = len(orders)
+    monthly_sales = sum(float(o.get("total", 0)) for o in orders)
+    pending_orders_count = sum(1 for o in orders if o.get("status") != "Dispatched")
+    store_rating, review_count = _compute_company_rating(company_id, products)
 
     filtered = products
     if q and q.strip():
@@ -532,33 +838,37 @@ async def list_seller_products(
             "low_stock_count": low_stock_count,
             "out_of_stock_count": out_of_stock_count,
             "total_stock_units": total_stock_units,
+            "total_units_sold": total_units_sold,
             "monthly_sales": round(monthly_sales, 2),
-            "store_rating": 4.9,
-            "review_count": 1248,
+            "pending_orders_count": pending_orders_count,
+            "order_count": len(orders),
+            "store_rating": store_rating,
+            "review_count": review_count,
         },
-        "categories": sorted(list({p["category"] for p in products})),
+        "categories": sorted(list({p["category"] for p in products if p.get("category")})),
+        "conditions": sorted(list({p["condition"] for p in products if p.get("condition")})),
     }
 
 
 @sellers_router.get("/brands")
 async def list_compatibility_brands(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Return user-created compatibility brands for this company."""
-    _ensure_company_seed(company_id)
-    return {"brands": list(_company_brands.get(company_id, []))}
+    return {"brands": _load_company_brands(company_id)}
 
 
 @sellers_router.post("/brands", status_code=201)
 async def create_compatibility_brand(req: BrandCreateRequest) -> dict[str, Any]:
     """Save a new compatibility brand for this company so it is selectable next time."""
-    _ensure_company_seed(req.company_id)
+    brands = _load_company_brands(req.company_id)
     clean_name = req.name.strip()
     if not clean_name:
         raise fastapi.HTTPException(status_code=422, detail="Brand name cannot be empty.")
-    brands = _company_brands[req.company_id]
     existing = next((b for b in brands if b.lower() == clean_name.lower()), None)
     if existing:
         return {"success": True, "brand": existing, "brands": list(brands)}
     brands.append(clean_name)
+    _company_brands[req.company_id] = brands
+    _save_company_brands(req.company_id, brands)
     return {"success": True, "brand": clean_name, "brands": list(brands)}
 
 
@@ -628,6 +938,7 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
             existing["condition"] = defaults["condition"]
             existing["category"] = defaults["category"]
             _apply_step2_fields(existing)
+            _save_product_doc(existing)
             return {"success": True, "draft": existing}
 
     draft_id = f"draft-{uuid.uuid4().hex[:6]}"
@@ -662,13 +973,14 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
     }
     _apply_step2_fields(draft)
     products.insert(0, draft)
+    _save_product_doc(draft)
     return {"success": True, "draft": draft}
 
 
 @sellers_router.get("/products/{product_id}")
 async def get_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Fetch a single product or draft by ID."""
-    products = _ensure_company_seed(company_id)
+    products = _load_company_products(company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
@@ -705,13 +1017,14 @@ async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
         "media": [m.model_dump() for m in req.media],
     }
     products.insert(0, product)
+    _save_product_doc(product)
     return {"success": True, "product": product}
 
 
 @sellers_router.patch("/products/{product_id}")
 async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> dict[str, Any]:
     """Update a product's details, stock, price, or active/paused status."""
-    products = _ensure_company_seed(req.company_id)
+    products = _load_company_products(req.company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
@@ -730,6 +1043,7 @@ async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> d
         elif target["warehouse_note"] in ("Reorder suggested", "Out of stock"):
             target["warehouse_note"] = "Warehouse Central"
 
+    _save_product_doc(target)
     return {"success": True, "product": target}
 
 
@@ -741,6 +1055,7 @@ async def delete_seller_product(product_id: str, company_id: str = "bosch-home-a
     if idx is None:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
     removed = products.pop(idx)
+    _delete_product_doc(removed["id"])
     return {"success": True, "deleted_id": removed["id"]}
 
 
@@ -751,19 +1066,22 @@ async def batch_delete_products(req: BatchProductIdsRequest) -> dict[str, Any]:
     ids_set = set(req.product_ids)
     before = len(products)
     _company_products[req.company_id] = [p for p in products if p["id"] not in ids_set]
+    for pid in ids_set:
+        _delete_product_doc(pid)
     return {"success": True, "deleted_count": before - len(_company_products[req.company_id])}
 
 
 @sellers_router.post("/products/batch-status")
 async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
     """Update status (e.g. Pause All / Activate All) for selected products."""
-    products = _ensure_company_seed(req.company_id)
+    products = _load_company_products(req.company_id)
     ids_set = set(req.product_ids)
     new_status = req.status or "Paused"
     updated = 0
     for p in products:
         if p["id"] in ids_set:
             p["status"] = new_status if new_status == "Paused" else _compute_status(p["stock"], "Active")
+            _save_product_doc(p)
             updated += 1
     return {"success": True, "updated_count": updated}
 
@@ -771,16 +1089,47 @@ async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
 @sellers_router.get("/orders")
 async def list_seller_orders(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Return repair orders matched to the seller's company."""
-    _ensure_company_seed(company_id)
-    return {"orders": _company_orders[company_id]}
+    return {"orders": _load_company_orders(company_id)}
 
 
 @sellers_router.patch("/orders/{order_id}")
 async def dispatch_seller_order(order_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
     """Mark an order as Dispatched."""
-    _ensure_company_seed(company_id)
-    order = next((o for o in _company_orders[company_id] if o["id"] == order_id), None)
+    orders = _load_company_orders(company_id)
+    order = next((o for o in orders if o["id"] == order_id), None)
     if not order:
         raise fastapi.HTTPException(status_code=404, detail="Order not found.")
     order["status"] = "Dispatched"
+    _company_orders[company_id] = orders
+    _save_order_doc(company_id, order)
     return {"success": True, "order": order}
+
+
+@sellers_router.get("/reviews")
+async def list_seller_reviews(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+    """Return verified buyer reviews and computed store rating for a company."""
+    products = _load_company_products(company_id)
+    reviews = _load_company_reviews(company_id, products)
+    avg_rating, count = _compute_company_rating(company_id, products)
+    return {"reviews": reviews, "store_rating": avg_rating, "review_count": count}
+
+
+@sellers_router.post("/reviews", status_code=201)
+async def create_seller_review(req: SellerReviewCreateRequest) -> dict[str, Any]:
+    """Record a verified buyer review for a seller product and persist to Firestore."""
+    products = _load_company_products(req.company_id)
+    review_id = f"rev-{uuid.uuid4().hex[:8]}"
+    review = {
+        "id": review_id,
+        "company_id": req.company_id,
+        "product_id": req.product_id,
+        "product_type": req.product_type,
+        "product_key": f"{req.product_type}__{req.product_id}",
+        "author_name": req.author_name.strip(),
+        "rating": req.rating,
+        "text": req.text.strip(),
+    }
+    _company_reviews.setdefault(req.company_id, []).insert(0, review)
+    _save_review_doc(review)
+    avg_rating, count = _compute_company_rating(req.company_id, products)
+    return {"success": True, "review": review, "store_rating": avg_rating, "review_count": count}

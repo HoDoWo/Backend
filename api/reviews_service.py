@@ -123,6 +123,7 @@ def save_review(user: dict[str, Any], uid: str, product_type: str, product_id: s
         "product_key": product_key(product_type, product_id),
         "product_type": product_type,
         "product_id": product_id,
+        "company_id": product.get("company_id") or product.get("partner_id") or "",
         "uid": uid,
         "author_name": forum_service.author_name(user),
         "rating": int(rating),

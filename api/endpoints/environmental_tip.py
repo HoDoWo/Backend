@@ -6,6 +6,7 @@ import auth
 import config
 import fastapi
 import logging_config
+import request_language
 from fastapi import HTTPException, params
 
 logger = logging_config.get_logger(__name__)
@@ -21,8 +22,8 @@ SYSTEM_PROMPT = (
     "Answer with the tip only: no title, no quotes, no markdown."
 )
 
-# One tip per day is enough: it is cached per (process, date) so the Home
-# screen does not call the LLM every time it is opened.
+# One tip per day and language is enough: it is cached per (process, date,
+# language) so the Home screen does not call the LLM every time it is opened.
 _tip_cache: dict[str, str] = {}
 
 
@@ -35,10 +36,10 @@ def clean_tip(raw: object) -> str:
     return text
 
 
-def _generate_tip() -> str:
+def _generate_tip(language: str = request_language.DEFAULT_LANGUAGE) -> str:
     answer = config.get_openrouter_llm().invoke(
         [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{request_language.answer_rule(language)}"},
             {"role": "user", "content": "Give me today's appliance energy-saving tip."},
         ]
     )
@@ -52,13 +53,15 @@ async def get_environmental_tip(
     user: dict = params.Depends(auth.get_current_user),
 ) -> dict[str, str]:
     """Return today's tip as {"tip": "..."}; 502 when the model fails."""
+    language = request_language.request_language(request.headers)
     today = datetime.date.today().isoformat()
-    cached = _tip_cache.get(today)
+    key = f"{today}:{language}"
+    cached = _tip_cache.get(key)
     if cached:
         return {"tip": cached}
 
     try:
-        tip = _generate_tip()
+        tip = _generate_tip(language)
     except Exception as exc:  # noqa: BLE001 - any model/network failure
         logger.error("Environmental tip generation failed: %s", exc)
         raise HTTPException(status_code=502, detail="tip generation failed") from exc
@@ -66,6 +69,8 @@ async def get_environmental_tip(
     if not tip:
         raise HTTPException(status_code=502, detail="empty tip")
 
-    _tip_cache.clear()
-    _tip_cache[today] = tip
+    # Keep today's tips in the other languages, drop the older days.
+    for old_key in [k for k in _tip_cache if not k.startswith(f"{today}:")]:
+        del _tip_cache[old_key]
+    _tip_cache[key] = tip
     return {"tip": tip}

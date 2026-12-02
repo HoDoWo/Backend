@@ -21,7 +21,7 @@ class FakeAgent:
 
 def test_chat_sends_text_to_langchain_agent(monkeypatch):
     agent = FakeAgent()
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post("/api/chat", json={"message": "Hello"})
@@ -33,7 +33,7 @@ def test_chat_sends_text_to_langchain_agent(monkeypatch):
 
 def test_chat_passes_conversation_history_to_langchain_agent(monkeypatch):
     agent = FakeAgent(response="You like coffee!")
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     history = [
@@ -52,7 +52,7 @@ def test_chat_passes_conversation_history_to_langchain_agent(monkeypatch):
 
 def test_chat_parses_json_string_history_from_form_data(monkeypatch):
     agent = FakeAgent()
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post(
@@ -75,7 +75,7 @@ def test_chat_accepts_image_without_text(monkeypatch):
     agent = FakeAgent()
     captured = {}
 
-    def fake_build_agent(image_path):
+    def fake_build_agent(image_path, **_):
         captured["image_path"] = image_path
         return agent
 
@@ -95,7 +95,7 @@ def test_chat_accepts_image_without_text(monkeypatch):
 
 def test_chat_accepts_text_and_image(monkeypatch):
     agent = FakeAgent()
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post(
@@ -113,7 +113,7 @@ def test_chat_accepts_image_with_nonstandard_field_name(monkeypatch):
     agent = FakeAgent()
     captured = {}
 
-    def fake_build_agent(image_path):
+    def fake_build_agent(image_path, **_):
         captured["image_path"] = image_path
         return agent
 
@@ -133,7 +133,7 @@ def test_chat_accepts_image_with_nonstandard_field_name(monkeypatch):
 
 
 def test_chat_requires_text_or_image(monkeypatch):
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: FakeAgent())
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: FakeAgent())
 
     result = client.post("/api/chat", json={})
 
@@ -161,7 +161,7 @@ def test_chat_returns_generated_image_with_answer(monkeypatch):
                 ]
             }
 
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: ImageAgent())
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: ImageAgent())
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post("/api/chat", json={"message": "How do I start it?"})

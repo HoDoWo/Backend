@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import config
+import request_language
 from logging_config import get_logger
 
 
@@ -40,8 +41,9 @@ shown (letters, digits, dots and dashes), without spaces around them."""
 POLISH_SYSTEM_PROMPT = """You are an expert marketplace copywriter for second-hand appliances and \
 spare parts. Rewrite the seller's description so it reads clearly and professionally.
 Rules: keep every fact the seller wrote, never invent details, keep it concise, use plain text \
-(no markdown, no lists), capitalise sentences and end with a full stop. Reply with the rewritten \
-description only, between 30 and 800 characters."""
+(no markdown, no lists), capitalise sentences and end with a full stop. Write in the same language \
+as the seller's description (buyers read it as the seller wrote it): never translate it. Reply with \
+the rewritten description only, between 30 and 800 characters."""
 
 ESTIMATE_SYSTEM_PROMPT = """You are a pricing assistant for a second-hand appliance and spare-part \
 marketplace. Estimate a realistic selling range in US dollars (whole dollars, not cents) from the \
@@ -181,8 +183,11 @@ def polish_listing(description: str) -> str:
     return polished[:MAX_DESCRIPTION]
 
 
-def estimate_listing(details: dict[str, Any]) -> dict[str, Any]:
-    """Estimate a fair USD price range from the form the seller filled in."""
+def estimate_listing(details: dict[str, Any], language: str = "en") -> dict[str, Any]:
+    """Estimate a fair USD price range from the form the seller filled in.
+
+    The rationale is written in [language], the seller's app language (#237).
+    """
     def line(label: str, value: Any) -> str:
         text = " ".join(str(value or "").split())[:MAX_DESCRIPTION]
         return f"{label}: {text or '-'}"
@@ -205,7 +210,7 @@ def estimate_listing(details: dict[str, Any]) -> dict[str, Any]:
 
     response = config.get_openrouter_llm().invoke(
         [
-            ("system", ESTIMATE_SYSTEM_PROMPT),
+            ("system", f"{ESTIMATE_SYSTEM_PROMPT}\n{request_language.answer_rule(language)}"),
             ("human", context),
         ]
     )

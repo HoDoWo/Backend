@@ -21,7 +21,7 @@ class FakeAgent:
 
 @pytest.fixture(autouse=True)
 def fake_ai(monkeypatch):
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: FakeAgent())
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: FakeAgent())
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     def fake_scan(frame_path, language="en"):

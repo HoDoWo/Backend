@@ -16,7 +16,7 @@ class FakeAgent:
 
 @pytest.fixture(autouse=True)
 def fake_agent(monkeypatch):
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: FakeAgent())
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: FakeAgent())
 
 
 def _assert_security_headers(response):

@@ -13,11 +13,13 @@ from langchain_openai import ChatOpenAI
 
 if __package__:
     from .config import get_openrouter_api_key, get_openrouter_model
+    from .request_language import DEFAULT_LANGUAGE, answer_rule
     from .logging_config import get_logger
     from .image_generation import generate_overlay
     from .manual_retrieve import clarification_manual, retrieve_manual
 else:
     from config import get_openrouter_api_key, get_openrouter_model
+    from request_language import DEFAULT_LANGUAGE, answer_rule
     from logging_config import get_logger
     from image_generation import generate_overlay
     from manual_retrieve import clarification_manual, retrieve_manual
@@ -39,8 +41,8 @@ still answer: give the typical value, use what the earlier guide, the programme 
 display already show (for example "Rapid 30" lasts about 30 minutes), and say where to check
 it on the appliance. Never ask the user to send again a photo that is already in the history,
 and never mention your tools or their names to the user.
-Always answer in the language of the user's latest message (Italian message, Italian
-answer), and pass the user's request to manual_retrieve in that language.
+Always answer in the language given in the LANGUAGE line at the end of these
+instructions, and pass the user's request to manual_retrieve in that language.
 Generate an annotated image when the user asks how to do something or when visual guidance
 is useful. When an image is available, always call image_generation after manual_retrieve,
 even when manual_retrieve needs clarification; use the safest available steps or a visual
@@ -131,9 +133,15 @@ def _get_openrouter_llm() -> ChatOpenAI:
     )
 
 
-def build_agent(image_path: str | None = None):
-    """Build the HoDoWo agent with the declared appliance tools."""
-    logger.debug("Building LangChain agent (has_image=%s)", image_path is not None)
+def system_prompt_for(language: str = DEFAULT_LANGUAGE) -> str:
+    """The agent instructions with the answer language of the app (#237)."""
+    return f"{SYSTEM_PROMPT}\n{answer_rule(language)}"
+
+
+def build_agent(image_path: str | None = None, language: str = DEFAULT_LANGUAGE):
+    """Build the HoDoWo agent with the declared appliance tools, answering in [language]."""
+    logger.debug("Building LangChain agent (has_image=%s, language=%s)", image_path is not None, language)
+    agent_language = language
 
     def manual_tool(
         user_request: str,
@@ -183,7 +191,7 @@ def build_agent(image_path: str | None = None):
     def panel_tool(
         brand: str = "",
         model: str = "",
-        language: str = "en",
+        language: str = agent_language,
     ) -> dict[str, Any]:
         """Detect the controls on the panel in the uploaded photo."""
         if not image_path:
@@ -219,5 +227,5 @@ def build_agent(image_path: str | None = None):
     return create_agent(
         _get_openrouter_llm(),
         [manual, overlay, panel],
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt_for(language),
     )

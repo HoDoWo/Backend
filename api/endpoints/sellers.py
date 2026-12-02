@@ -326,6 +326,18 @@ class ProductDraftStep1Request(BaseModel):
     error_codes: Optional[list[ErrorCodeItem]] = None
     manual_pdf: Optional[ManualPdfItem] = None
     clear_manual_pdf: bool = False
+    # Step 3 fields (Pricing, Inventory & Logistics)
+    price: Optional[float] = Field(default=None, ge=0)
+    currency: Literal["USD", "EUR"] = "USD"
+    sku: Optional[str] = Field(default=None, max_length=80)
+    gtin: Optional[str] = Field(default=None, max_length=60)
+    stock: Optional[int] = Field(default=None, ge=0)
+    low_stock_threshold: int = Field(default=15, ge=0)
+    warehouse_bin: Optional[str] = Field(default=None, max_length=120)
+    fulfillment_channel: Literal["hodowo_direct", "self_ship"] = "hodowo_direct"
+    weight_kg: Optional[float] = Field(default=None, ge=0)
+    dimensions_cm: Optional[str] = Field(default=None, max_length=80)
+    publish: bool = False
 
 
 class ProductCreateRequest(BaseModel):
@@ -923,7 +935,50 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
 
         step_done = max(target.get("step_completed", 1), req.step_completed)
         target["step_completed"] = step_done
-        target["warehouse_note"] = f"Draft — Step {step_done} saved"
+
+        # Step 3 fields
+        if req.price is not None:
+            target["price"] = round(float(req.price), 2)
+        target["currency"] = req.currency
+        if req.sku is not None and req.sku.strip():
+            target["sku"] = req.sku.strip().upper()
+        if req.gtin is not None:
+            target["gtin"] = req.gtin.strip()
+        if req.stock is not None:
+            target["stock"] = int(req.stock)
+        target["low_stock_threshold"] = int(req.low_stock_threshold)
+        if req.warehouse_bin is not None:
+            target["warehouse_bin"] = req.warehouse_bin.strip()
+        target["fulfillment_channel"] = req.fulfillment_channel
+        if req.weight_kg is not None:
+            target["weight_kg"] = round(float(req.weight_kg), 2)
+        if req.dimensions_cm is not None:
+            target["dimensions_cm"] = req.dimensions_cm.strip()
+
+        if req.publish:
+            sku_val = (target.get("sku") or "").strip()
+            price_val = float(target.get("price") or 0)
+            stock_val = int(target.get("stock") or 0)
+            if not sku_val or sku_val.startswith("DRAFT-") or len(sku_val) < 2:
+                raise fastapi.HTTPException(status_code=422, detail="Please provide a valid Merchant SKU before publishing.")
+            if price_val <= 0:
+                raise fastapi.HTTPException(status_code=422, detail="List Price / MSRP must be greater than 0.")
+            threshold = int(target.get("low_stock_threshold") or 10)
+            if stock_val <= 0:
+                target["status"] = "Out of Stock"
+                target["warehouse_note"] = "Out of stock"
+            elif stock_val <= threshold:
+                target["status"] = "Low Stock"
+                target["warehouse_note"] = "Reorder suggested"
+            else:
+                target["status"] = "Active"
+                target["warehouse_note"] = target.get("warehouse_bin") or "Warehouse Central"
+            target["price_note"] = (
+                "Howdowo Direct 24h" if req.fulfillment_channel == "hodowo_direct" else "Self-Ship 48-72h"
+            )
+            target["step_completed"] = 3
+        else:
+            target["warehouse_note"] = f"Draft — Step {step_done} saved"
 
     if req.draft_id:
         existing = next((p for p in products if p["id"] == req.draft_id), None)
@@ -970,11 +1025,26 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
         "compatible_models": [],
         "error_codes": [],
         "manual_pdf": None,
+        "currency": req.currency,
+        "gtin": "",
+        "low_stock_threshold": req.low_stock_threshold,
+        "warehouse_bin": "",
+        "fulfillment_channel": req.fulfillment_channel,
+        "weight_kg": 0.45,
+        "dimensions_cm": "18 × 14 × 12 cm",
     }
     _apply_step2_fields(draft)
     products.insert(0, draft)
     _save_product_doc(draft)
-    return {"success": True, "draft": draft}
+    return {"success": True, "draft": draft, "product": draft}
+
+
+@sellers_router.post("/products/publish", status_code=201)
+async def publish_product_from_wizard(req: ProductDraftStep1Request) -> dict[str, Any]:
+    """Validate and publish a product from the 3-step Add Product wizard."""
+    req.publish = True
+    req.step_completed = 3
+    return await save_product_draft_step1(req)
 
 
 @sellers_router.get("/products/{product_id}")

@@ -34,9 +34,11 @@ from endpoints import (  # noqa: E402
     manuals,
     marketplace,
     notifications,
+    payouts,
     rating,
     reviews,
     public_home,
+    sales,
     sellers,
 )
 from fastapi import FastAPI, HTTPException, Request, responses  # noqa: E402
@@ -61,6 +63,8 @@ app.include_router(ar_scan.ar_scan_router)
 app.include_router(environmental_tip.environmental_tip_router)
 app.include_router(marketplace.marketplace_router)
 app.include_router(checkout.checkout_router)
+app.include_router(sales.sales_router)
+app.include_router(payouts.payouts_router)
 app.include_router(cart.cart_router)
 app.include_router(forum.forum_router)
 app.include_router(partner_catalogue.partner_products_router)

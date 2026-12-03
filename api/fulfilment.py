@@ -4,8 +4,10 @@ The cart is split by seller, as the orders are (one order per seller). For each
 group the buyer chooses how to receive it:
 
     official partners and HoDoWo parts:  standard or express shipping
-    community sellers (listings):        local pickup and/or shipping, as the
-                                         seller allowed in the listing
+    community sellers (listings):        local pickup and/or a carrier service
+                                         (home, pickup point, locker) priced by
+                                         the parcel size, as the seller allowed
+                                         (see shipping.py)
 
 Shipping is simulated (no carrier is booked), but its price is part of the
 total the backend charges, so it is computed here and never sent by the app.
@@ -18,6 +20,7 @@ import datetime as dt
 from typing import Any
 
 import marketplace_store
+import shipping
 import user_names
 
 STANDARD = "standard"
@@ -83,20 +86,16 @@ def _add_business_days(start: dt.date, days: int) -> dt.date:
 
 
 def delivery_window(method: str, today: dt.date) -> dict[str, str] | None:
-    if method not in DELIVERY_DAYS:
+    if shipping.is_shipping_method(method):
+        fastest, slowest = shipping.days(method)
+    elif method in DELIVERY_DAYS:
+        fastest, slowest = DELIVERY_DAYS[method]
+    else:
         return None
-    fastest, slowest = DELIVERY_DAYS[method]
     return {
         "from": _add_business_days(today, fastest).isoformat(),
         "to": _add_business_days(today, slowest).isoformat(),
     }
-
-
-def _community_shipping_cents(items: list[dict[str, Any]]) -> int:
-    """A seller who ships sets the price in the listing; the dearest one applies."""
-    prices = [item.get("shipping_price_cents") for item in items]
-    prices = [price for price in prices if isinstance(price, int) and not isinstance(price, bool) and price >= 0]
-    return max(prices) if prices else STANDARD_CENTS
 
 
 def options(kind: str, items: list[dict[str, Any]], subtotal_cents: int, today: dt.date) -> list[dict[str, Any]]:
@@ -112,9 +111,10 @@ def options(kind: str, items: list[dict[str, Any]], subtotal_cents: int, today: 
         if all(PICKUP in methods for methods in allowed):
             result.append({"method": PICKUP, "price_cents": 0})
         if all("shipping" in methods for methods in allowed):
-            result.append({"method": STANDARD, "price_cents": _community_shipping_cents(items)})
+            # Like Vinted: the buyer picks the carrier, priced by the parcel size.
+            result.extend(shipping.options(shipping.group_size(items)))
     for option in result:
-        option["label"] = LABELS[option["method"]]
+        option.setdefault("label", LABELS.get(option["method"], option["method"]))
         option["delivery"] = delivery_window(option["method"], today)
     return sorted(result, key=lambda option: option["price_cents"])
 

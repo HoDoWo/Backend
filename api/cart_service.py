@@ -19,6 +19,7 @@ from typing import Any
 import checkout_service
 import config
 import fulfilment
+import shipping as carriers
 import marketplace_store
 
 MAX_LINES = 50
@@ -147,6 +148,9 @@ def quote(uid: str, selected_ids: list[str] | None = None,
             "method": method,
             "delivery": methods[method]["delivery"],
             "pickup_area": fulfilment.pickup_area(first_item) if method == fulfilment.PICKUP else None,
+            # The parcel the carrier takes (community sellers that ship, see shipping.py).
+            "parcel_size": carriers.group_size([item for _, item in (chosen or entries)])
+            if first_line["seller_kind"] == fulfilment.COMMUNITY else None,
             "subtotal_cents": subtotal,
             "shipping_cents": shipping,
             "total_cents": subtotal + shipping,

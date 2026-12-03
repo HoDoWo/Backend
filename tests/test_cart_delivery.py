@@ -91,7 +91,11 @@ def test_each_group_offers_its_delivery_options_and_defaults_to_the_cheapest(sto
     assert oven["shipping_cents"] == 0  # free standard shipping from 50 €
 
     fridge = group(body, "seller-9")
-    assert [(o["method"], o["price_cents"]) for o in fridge["options"]] == [("pickup", 0), ("standard", 1500)]
+    # Like Vinted: local pickup or a carrier priced by the parcel size (medium when not set).
+    assert [(o["method"], o["price_cents"]) for o in fridge["options"]] == [
+        ("pickup", 0), ("ship:hodo_point", 369), ("ship:hodo_locker", 399), ("ship:hodo_home", 599),
+    ]
+    assert fridge["parcel_size"] == "medium"
     assert fridge["method"] == "pickup" and fridge["delivery"] is None
     assert fridge["pickup_area"] == "080xx"  # the exact postcode only after paying
 
@@ -105,15 +109,16 @@ def test_each_group_offers_its_delivery_options_and_defaults_to_the_cheapest(sto
 
 def test_the_quote_follows_the_selection_and_the_delivery_choices(store):
     body = client.post(QUOTE, json={"cart_item_ids": ["c1", "c3"],
-                                    "delivery": {"voltacasa": "express", "seller-9": "standard"}}).json()
+                                    "delivery": {"voltacasa": "express", "seller-9": "ship:hodo_home"}}).json()
 
     assert [line["selected"] for line in body["items"]] == [True, False, True]
     assert group(body, "nordhome")["selected_count"] == 0 and group(body, "nordhome")["shipping_cents"] == 0
     assert group(body, "voltacasa")["shipping_cents"] == 990
     assert group(body, "voltacasa")["delivery"] == {"from": "2026-11-09", "to": "2026-11-10"}
-    assert group(body, "seller-9")["shipping_cents"] == 1500 and group(body, "seller-9")["pickup_area"] is None
+    assert group(body, "seller-9")["shipping_cents"] == 599 and group(body, "seller-9")["pickup_area"] is None
+    assert group(body, "seller-9")["delivery"] == {"from": "2026-11-10", "to": "2026-11-12"}
     assert body["summary"]["selected_item_count"] == 2
-    assert body["summary"]["total_cents"] == 2500 + 990 + 12000 + 1500
+    assert body["summary"]["total_cents"] == 2500 + 990 + 12000 + 599
 
 
 def test_nothing_selected_cannot_be_checked_out(store):
@@ -145,9 +150,10 @@ def test_listing_handover_decides_the_options(store):
     fridge = store.items[("used", "fridge-2")]
 
     fridge["handover_methods"] = ["shipping"]
-    fridge.pop("shipping_price_cents")
+    fridge["parcel_size"] = "large"
     options = group(client.get(CART).json(), "seller-9")["options"]
-    assert [(o["method"], o["price_cents"]) for o in options] == [("standard", 490)]
+    # A large parcel does not fit in a locker.
+    assert [(o["method"], o["price_cents"]) for o in options] == [("ship:hodo_point", 599), ("ship:hodo_home", 899)]
 
     fridge.pop("handover_methods")  # older listings: pickup only
     assert [o["method"] for o in group(client.get(CART).json(), "seller-9")["options"]] == ["pickup"]

@@ -22,6 +22,7 @@ from typing import Any
 import config
 import logging_config
 import marketplace_store
+import shipping
 import stripe_gateway
 
 logger = logging_config.get_logger(__name__)
@@ -47,6 +48,8 @@ PUBLIC_ORDER_FIELDS = (
     "simulated",
     "created_at",
     "paid_at",
+    "shipment",
+    "handed_over_at",
 )
 
 
@@ -73,9 +76,17 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def public_order(order: dict[str, Any]) -> dict[str, Any]:
-    """Drop internal fields (cart ids, PaymentIntent id) before returning an order."""
-    return {field: order.get(field) for field in PUBLIC_ORDER_FIELDS}
+def public_order(order: dict[str, Any], for_seller: bool = False) -> dict[str, Any]:
+    """Drop internal fields (cart ids, PaymentIntent id) before returning an order.
+
+    The shipment shows the tracking reached so far; a seller sees the name on
+    the label but not the buyer's address.
+    """
+    result = {field: order.get(field) for field in PUBLIC_ORDER_FIELDS}
+    result["shipment"] = shipping.public_shipment(
+        order.get("shipment"), order.get("paid_at") if order.get("status") == "paid" else None, now_ms(), for_seller
+    )
+    return result
 
 
 def availability_problem(uid: str, product_type: str, item: dict[str, Any] | None, quantity: int) -> str | None:
@@ -203,6 +214,7 @@ def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], curre
                 # The exact pickup place is in the order only, never in the cart.
                 "pickup_zip": group.get("pickup_zip"),
                 "payment_method": payment_method,
+                "shipment": None,
                 "total_cents": subtotal + group["shipping_cents"],
                 "currency": currency,
                 "status": "pending",
@@ -212,6 +224,10 @@ def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], curre
                 "paid_at": None,
             }
         )
+        plan = group.get("shipment_plan")
+        if plan:
+            order = orders[-1]
+            order["shipment"] = shipping.new_shipment(order["order_id"], group["method"], **plan)
     return orders
 
 
@@ -230,8 +246,47 @@ def _mark_paid(orders: list[dict[str, Any]], paid_at: int) -> None:
 ALLOWED_PAYMENT_METHOD_TYPES = {"card": ["card"], "google_pay": ["card"], "klarna": ["klarna"]}
 
 
+def _shipment_plan(group: dict[str, Any], lines: list[dict[str, Any]], pickup_points: dict[str, str],
+                   address: dict[str, Any] | None) -> dict[str, Any]:
+    """Where the parcel of a group goes: an address for home delivery, a point otherwise."""
+    method = group["method"]
+    carrier = shipping.CARRIERS[shipping.carrier_of(method)]
+    if not address or not str(address.get("name") or "").strip():
+        raise CheckoutError(422, "add the name of who receives the parcel")
+    recipient = {"name": str(address["name"]).strip()}
+    if address.get("phone"):
+        recipient["phone"] = str(address["phone"]).strip()
+    point = None
+    try:
+        if carrier["service"] == shipping.HOME:
+            missing = [field for field in ("street", "zip", "city") if not str(address.get(field) or "").strip()]
+            if missing:
+                raise CheckoutError(422, "add the street, postcode and city for home delivery")
+            recipient.update(
+                street=str(address["street"]).strip(),
+                zip=shipping.valid_zip(address["zip"]),
+                city=str(address["city"]).strip(),
+            )
+        else:
+            point_id = pickup_points.get(group["seller_id"])
+            if not point_id:
+                raise CheckoutError(422, f"choose a pickup point for {group['seller_name']}")
+            point = shipping.find_point(shipping.carrier_of(method), point_id)
+    except shipping.ShippingError as exc:
+        raise CheckoutError(exc.status_code, exc.detail) from exc
+    item = get_store().get_item(lines[0]["product_type"], lines[0]["product_id"]) or {}
+    return {
+        "size": group.get("parcel_size") or shipping.DEFAULT_SIZE,
+        "recipient": recipient,
+        "point": point,
+        # Only the area on the label, like the pickup area in the cart.
+        "sender_zip": f"{str(item.get('pickup_zip'))[:3]}xx" if item.get("pickup_zip") else None,
+    }
+
+
 def checkout(uid: str, selected_ids: list[str] | None = None, choices: dict[str, str] | None = None,
-             payment_method: str | None = None) -> dict[str, Any]:
+             payment_method: str | None = None, pickup_points: dict[str, str] | None = None,
+             shipping_address: dict[str, Any] | None = None) -> dict[str, Any]:
     """Turn the selected cart lines into pending orders and a PaymentIntent.
 
     Lines that are not selected stay in the cart. Shipping is added per seller
@@ -259,6 +314,9 @@ def checkout(uid: str, selected_ids: list[str] | None = None, choices: dict[str,
             seller_lines = [line for line in lines if line["seller_id"] == group["seller_id"]]
             item = store.get_item(seller_lines[0]["product_type"], seller_lines[0]["product_id"]) or {}
             group["pickup_zip"] = item.get("pickup_zip")
+        if shipping.is_shipping_method(group["method"]) and group["selected_count"]:
+            seller_lines = [line for line in lines if line["seller_id"] == group["seller_id"]]
+            group["shipment_plan"] = _shipment_plan(group, seller_lines, pickup_points or {}, shipping_address)
     total_cents = plan["summary"]["total_cents"]
     if total_cents < MIN_CHARGE_CENTS:
         raise CheckoutError(422, f"the total must be at least {MIN_CHARGE_CENTS} cents")

@@ -73,7 +73,7 @@ def test_polish_returns_the_rewritten_description(monkeypatch):
 def test_estimate_passes_every_form_field(monkeypatch):
     captured = {}
 
-    def estimate(details):
+    def estimate(details, language="en"):
         captured.update(details)
         return {"low": 18.0, "high": 26.0, "currency": "USD", "rationale": "Similar sales."}
 
@@ -104,7 +104,7 @@ def test_estimate_passes_every_form_field(monkeypatch):
 
 
 def test_estimate_maps_ai_failures_to_502(monkeypatch):
-    def fail(details):
+    def fail(details, language="en"):
         raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(listing_ai, "estimate_listing", fail)

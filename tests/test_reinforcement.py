@@ -257,7 +257,7 @@ def test_chat_adds_rated_guides_of_the_same_appliance(monkeypatch):
         return [{**manual(name, "Descale the machine"), "score": 2}]
 
     monkeypatch.setattr(firebase_store, "find_rated_manuals", fake_find)
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post(
@@ -285,7 +285,7 @@ def test_chat_with_photo_reads_the_appliance_form_field(monkeypatch):
     monkeypatch.setattr(
         firebase_store, "find_rated_manuals", lambda name, limit: asked.append(name) or []
     )
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post(
@@ -305,7 +305,7 @@ def test_chat_without_appliance_does_not_read_firestore(monkeypatch):
         raise AssertionError("Firestore must not be queried")
 
     monkeypatch.setattr(firebase_store, "find_rated_manuals", fail)
-    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path: agent)
+    monkeypatch.setattr("langchain_setup.build_agent", lambda image_path, **_: agent)
     monkeypatch.setattr("langchain_setup.ensure_image_overlay", lambda *args: None)
 
     result = client.post("/api/chat", json={"message": "Hello"})

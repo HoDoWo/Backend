@@ -12,6 +12,7 @@ import logging_config
 import part_suggestions
 import reinforcement
 import request_helpers
+import request_language
 import response_formatting
 import time_budget
 from starlette import datastructures
@@ -29,6 +30,7 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
     image_path: str | None = None
     history_raw: Any = None
     appliance_raw: Any = None
+    language_raw: Any = None
 
     content_type = request.headers.get("content-type", "")
     if content_type.startswith("multipart/form-data") or content_type.startswith("application/x-www-form-urlencoded"):
@@ -36,15 +38,20 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
         message = form.get("message") or form.get("text") or ""
         history_raw = form.get("history")
         appliance_raw = form.get("appliance")
+        language_raw = form.get("language")
         image = request_helpers.find_uploaded_image(form)
     else:
         body = await request.json()
         message = body.get("message") or body.get("text") or ""
         history_raw = body.get("history")
         appliance_raw = body.get("appliance")
+        language_raw = body.get("language")
 
     if not isinstance(message, str):
         raise fastapi.HTTPException(status_code=422, detail="message must be text")
+
+    # The app language (#237): the "language" field, else Accept-Language, else English.
+    language = request_language.request_language(request.headers, language_raw)
 
     if image is None and not message.strip():
         logger.warning("Rejected chat request without text or image")
@@ -73,7 +80,7 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
         conversation_messages.append({"role": "user", "content": prompt})
 
         logger.info("Invoking LangChain agent (has_image=%s, history_len=%d)", image_path is not None, len(conversation_messages) - 1)
-        result = langchain_setup.build_agent(image_path).invoke(
+        result = langchain_setup.build_agent(image_path, language=language).invoke(
             {"messages": conversation_messages}
         )
         logger.info("LangChain agent completed successfully")

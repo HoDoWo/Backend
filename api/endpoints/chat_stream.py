@@ -11,6 +11,7 @@ import logging_config
 import part_suggestions
 import reinforcement
 import request_helpers
+import request_language
 import response_formatting
 import time_budget
 from fastapi import HTTPException, Request, datastructures, responses
@@ -20,6 +21,16 @@ logger = logging_config.get_logger(__name__)
 
 chat_stream_router = fastapi.APIRouter()
 
+
+def _step_event(step: str, language: str, tool_name: str | None = None) -> str:
+    """A progress step in the app language (#237); "step" and "tool" stay as ids."""
+    title, detail = request_language.stream_step(tool_name or step, language)
+    payload = {"step": step, "title": title, "detail": detail}
+    if tool_name:
+        payload["tool"] = tool_name
+    return f"event: step\ndata: {json.dumps(payload)}\n\n"
+
+
 @chat_stream_router.post("/api/chat/stream")
 @ai_quota.enforce(ai_quota.CHAT_SCOPE)
 async def chat_stream(request: Request):
@@ -28,6 +39,7 @@ async def chat_stream(request: Request):
     image_path: str | None = None
     history_raw: Any = None
     appliance_raw: Any = None
+    language_raw: Any = None
 
     content_type = request.headers.get("content-type", "")
     if content_type.startswith("multipart/form-data") or content_type.startswith("application/x-www-form-urlencoded"):
@@ -35,15 +47,20 @@ async def chat_stream(request: Request):
         message = form.get("message") or form.get("text") or ""
         history_raw = form.get("history")
         appliance_raw = form.get("appliance")
+        language_raw = form.get("language")
         image = request_helpers.find_uploaded_image(form)
     else:
         body = await request.json()
         message = body.get("message") or body.get("text") or ""
         history_raw = body.get("history")
         appliance_raw = body.get("appliance")
+        language_raw = body.get("language")
 
     if not isinstance(message, str):
         raise HTTPException(status_code=422, detail="message must be text")
+
+    # The app language (#237): the "language" field, else Accept-Language, else English.
+    language = request_language.request_language(request.headers, language_raw)
 
     if image is None and not message.strip():
         raise HTTPException(
@@ -59,9 +76,9 @@ async def chat_stream(request: Request):
         time_budget.start()
         try:
             if image_path:
-                yield f"event: step\ndata: {json.dumps({'step': 'identifying', 'title': 'Identifying appliance...', 'detail': 'Analyzing image features'})}\n\n"
+                yield _step_event("identifying", language)
             else:
-                yield f"event: step\ndata: {json.dumps({'step': 'analyzing', 'title': 'Analyzing query...', 'detail': 'Interpreting question'})}\n\n"
+                yield _step_event("analyzing", language)
 
             prompt = message or "Identify, describe and provide instructions for the appliance in the uploaded image."
             if image_path is not None:
@@ -76,7 +93,7 @@ async def chat_stream(request: Request):
             conversation_messages = request_helpers.parse_history(history_raw)
             conversation_messages.append({"role": "user", "content": prompt})
 
-            agent = langchain_setup.build_agent(image_path)
+            agent = langchain_setup.build_agent(image_path, language=language)
 
             messages = []
             in_tool = False
@@ -90,8 +107,7 @@ async def chat_stream(request: Request):
                     saw_tool_activity = True
                     in_tool = True
                     tool_name = event.get("name", "tool")
-                    friendly_title = f"Running {tool_name.replace('_', ' ').capitalize()}..."
-                    yield f"event: step\ndata: {json.dumps({'step': 'tool', 'title': friendly_title, 'detail': f'Executing tool: {tool_name}'})}\n\n"
+                    yield _step_event("tool", language, tool_name)
 
                 elif kind == "on_tool_end":
                     in_tool = False
@@ -134,7 +150,7 @@ async def chat_stream(request: Request):
                 messages = result["messages"]
 
             if image_path and not in_tool:
-                yield f"event: step\ndata: {json.dumps({'step': 'generating', 'title': 'Finalizing visual guide...', 'detail': 'Preparing interactive layout'})}\n\n"
+                yield _step_event("generating", language)
 
             generated_image = langchain_setup.ensure_image_overlay(messages, image_path, message)
             # Pass image_path into the persistence function before the temporary file gets unlinked

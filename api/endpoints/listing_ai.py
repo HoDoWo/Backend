@@ -15,6 +15,7 @@ import config
 import listing_ai
 import logging_config
 import request_helpers
+import request_language
 import schemas
 
 
@@ -71,7 +72,9 @@ async def estimate_listing(
 ) -> dict:
     """Estimate a fair USD price range from every field already filled in."""
     try:
-        return listing_ai.estimate_listing(payload.model_dump())
+        return listing_ai.estimate_listing(
+            payload.model_dump(), request_language.request_language(request.headers)
+        )
     except RuntimeError as exc:
         logger.error("Listing price estimate failed: %s", exc)
         raise fastapi.HTTPException(status_code=502, detail=str(exc)) from exc

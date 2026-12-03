@@ -91,7 +91,7 @@ Missing or invalid values fail fast with a clear message from `api/config.py`.
 | `POST` | `/api/manuals/{manual_id}/rate` | Bearer JWT | Toggles or changes a like/dislike rating |
 | `GET` | `/api/manuals?limit=&bookmarked=` | Bearer JWT | Newest manuals of the user (Home, Recent Manuals), optionally only the bookmarked ones |
 | `GET` | `/api/manuals/popular?limit=` | Bearer JWT | Most searched and saved guides of all users (searches + 2 × saves), without user data |
-| `GET` | `/api/appliances/environmental-tip` | Bearer JWT | Daily energy-saving tip from the LLM, the same for the whole day |
+| `GET` | `/api/appliances/environmental-tip` | Bearer JWT | Daily energy-saving tip from the LLM, the same for the whole day in each language |
 | `GET` | `/api/marketplace/cart` | Bearer JWT | The user's cart with current prices, availability and server-side totals |
 | `POST` | `/api/marketplace/cart/items` | Bearer JWT | Adds `{product_type, product_id, quantity}`; the same product again increases the quantity |
 | `PATCH` | `/api/marketplace/cart/items/{cart_item_id}` | Bearer JWT | Changes the quantity of one of the user's lines |
@@ -416,6 +416,17 @@ and a label on each main control, anchored on the real device.
 - **Controlled failures**: no image → `422`, non-multipart body → `415`,
   oversized image → `413`, malformed model answer retried once then `502`.
   Uses the dynamic chat/AR quota (10-minute window).
+
+## Answer language
+
+The AI answers in the language of the app (app-kotlin #237): chat, chat stream, the daily
+tip and the rationale of the sell-form price estimate. See [docs/ai-language.md](docs/ai-language.md).
+
+- The app sends `Accept-Language` on every request; the chat also accepts a `language` field
+  (JSON body or form), which wins over the header.
+- Supported: `en`, `it`, `es`, `ca`. Region tags (`es-ES`) use their language; anything else
+  falls back to English.
+- Brand names, model codes, part numbers and error codes stay as printed on the appliance.
 
 ## Authentication
 

@@ -46,7 +46,7 @@ _LABEL_KEYS = {
 EDITABLE_FIELDS = (
     "title", "description", "category", "brand", "model", "part_number", "listing_kind", "condition",
     "price", "image_urls", "handover_methods", "pickup_zip", "location", "shipping_price_cents",
-    "quantity",
+    "parcel_size", "quantity",
 )
 
 
@@ -118,6 +118,7 @@ def public(listing: dict[str, Any], uid: str, now: int | None = None) -> dict[st
         "pickup_zip": listing.get("pickup_zip"),
         "location": listing.get("location") or listing.get("pickup_zip"),
         "shipping_price_cents": listing.get("shipping_price_cents"),
+        "parcel_size": listing.get("parcel_size"),
         "seller_name": user_names.resolve(
             listing.get("seller_name"), listing.get("owner_uid"), user_names.COMMUNITY_SELLER
         ),

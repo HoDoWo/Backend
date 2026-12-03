@@ -129,10 +129,11 @@ def test_estimate_listing_returns_a_clean_range(monkeypatch):
         }
     )
 
+    # Listings are paid in euros: the range is in euros whatever the model writes.
     assert result == {
         "low": 18.0,
         "high": 26.0,
-        "currency": "usd",
+        "currency": "EUR",
         "rationale": "14 similar motors sold recently.",
     }
     context = model.messages[1][1]
@@ -154,3 +155,15 @@ def test_estimate_listing_rejects_missing_prices(monkeypatch):
 
     with pytest.raises(RuntimeError, match="valid prices"):
         listing_ai.estimate_listing({})
+
+
+def test_the_estimate_is_asked_in_euros(monkeypatch):
+    model = FakeModel(FakeResponse(json.dumps({"low": "18 €", "high": 26, "rationale": "ok"})))
+    monkeypatch.setattr(listing_ai.config, "get_openrouter_llm", lambda: model)
+
+    result = listing_ai.estimate_listing({"title": "Bosch pump"})
+
+    assert "in euros" in model.messages[0][1]
+    assert "US dollars" not in model.messages[0][1]
+    assert result["low"] == 18.0
+    assert result["currency"] == "EUR"

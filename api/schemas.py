@@ -1,7 +1,7 @@
 from decimal import Decimal
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 class ManualStepSchema(BaseModel):
     number: int
@@ -80,6 +80,8 @@ class MarketplaceListingRequest(BaseModel):
     pickup_zip: Optional[str] = Field(default=None, max_length=20)
     location: Optional[str] = Field(default=None, max_length=120)
     shipping_price_cents: Optional[int] = Field(default=None, ge=0, le=100000)
+    # Needed when the item is shipped: the buyer's carrier price depends on it.
+    parcel_size: Optional[Literal["small", "medium", "large"]] = None
     quantity: int = Field(default=1, ge=1, le=99)
 
 
@@ -142,9 +144,25 @@ class MarketplaceListingUpdateRequest(BaseModel):
     pickup_zip: Optional[str] = Field(default=None, max_length=20)
     location: Optional[str] = Field(default=None, max_length=120)
     shipping_price_cents: Optional[int] = Field(default=None, ge=0, le=100000)
+    parcel_size: Optional[Literal["small", "medium", "large"]] = None
     quantity: Optional[int] = Field(default=None, ge=1, le=99)
 
-DeliveryMethod = Literal["standard", "express", "pickup"]
+# standard / express (official partners), pickup (local pickup) or "ship:<carrier>"
+# (a carrier service of a community listing, see shipping.py).
+DeliveryMethod = Annotated[str, StringConstraints(pattern=r"^(standard|express|pickup|ship:[a-z_]{2,30})$")]
+PickupPointId = Annotated[str, StringConstraints(pattern=r"^[a-z_]{2,30}\.[A-Za-z0-9_-]{2,12}\.[0-9]$")]
+
+
+class ShippingAddress(BaseModel):
+    """Where a shipped order goes: the name is always needed, the street for home delivery."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=80)
+    street: Optional[str] = Field(default=None, max_length=120)
+    zip: Optional[str] = Field(default=None, max_length=12)
+    city: Optional[str] = Field(default=None, max_length=80)
+    phone: Optional[str] = Field(default=None, max_length=20, pattern=r"^[+0-9 ]{6,20}$")
 
 
 class CartSelectionRequest(BaseModel):
@@ -156,6 +174,10 @@ class CartSelectionRequest(BaseModel):
     cart_item_ids: Optional[List[str]] = Field(default=None, max_length=50)
     # seller_id -> delivery method for that seller's group.
     delivery: dict[str, DeliveryMethod] = Field(default_factory=dict, max_length=50)
+    # seller_id -> pickup point or locker of the chosen carrier (GET /api/marketplace/shipping/points).
+    pickup_points: dict[str, PickupPointId] = Field(default_factory=dict, max_length=50)
+    # Needed when a carrier service is chosen (checkout only).
+    shipping_address: Optional[ShippingAddress] = None
     payment_method: Optional[Literal["card", "google_pay", "klarna"]] = None
 
 
@@ -208,6 +230,7 @@ class MarketplaceListingResponse(BaseModel):
     pickup_zip: Optional[str] = None
     location: Optional[str] = None
     shipping_price_cents: Optional[int] = None
+    parcel_size: Optional[str] = None
     rating: Optional[float] = None
     review_count: Optional[int] = None
     distance_km: Optional[float] = None
@@ -255,7 +278,7 @@ class ListingEstimateRequest(BaseModel):
 class ListingEstimateResponse(BaseModel):
     low: float
     high: float
-    currency: str = "USD"
+    currency: str = "EUR"
     rationale: str = ""
 
 

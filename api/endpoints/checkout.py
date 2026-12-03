@@ -60,7 +60,11 @@ async def create_checkout(
     Without a body the whole cart is bought with the cheapest delivery of each seller.
     """
     req = req or schemas.CartSelectionRequest()
-    return _run(checkout_service.checkout, _uid(request), req.cart_item_ids, req.delivery, req.payment_method)
+    address = req.shipping_address.model_dump() if req.shipping_address else None
+    return _run(
+        checkout_service.checkout, _uid(request), req.cart_item_ids, req.delivery, req.payment_method,
+        req.pickup_points, address,
+    )
 
 
 @checkout_router.post(WEBHOOK_PATH, response_model=dict)

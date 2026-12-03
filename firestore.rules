@@ -88,6 +88,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Seller payouts: the IBAN and the withdrawals are read and written only by the backend.
+    match /payout_methods/{uid} {
+      allow read, write: if false;
+    }
+
+    match /payouts/{payoutId} {
+      allow read, write: if false;
+    }
+
     // Appliance forum (#44): only the backend reads and writes it, so hidden posts,
     // uids and report counts never reach the app, and badges and votes
     // cannot be forged.

@@ -14,6 +14,7 @@ import reinforcement
 import request_helpers
 import request_language
 import response_formatting
+import seller_telemetry
 import time_budget
 from starlette import datastructures
 
@@ -91,6 +92,20 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
         formatted = part_suggestions.attach_to_response(
             formatted, message, "\n".join(m["content"] for m in conversation_messages)
         )
+        try:
+            seller_telemetry.record_ai_event(
+                request,
+                formatted.get("suggested_part"),
+                brand=formatted.get("brand") or part_suggestions.brand_in(message),
+                source="chat",
+                metadata={
+                    "appliance": formatted.get("appliance_name") or reinforcement.appliance_name_from(appliance_raw),
+                    "model": formatted.get("model"),
+                    "is_manual": bool(formatted.get("is_manual")),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - telemetry must not break the answer
+            logger.warning("Could not record chat telemetry: %s", exc)
         if request.query_params.get("structured") == "true" or request.headers.get("x-response-format") == "structured":
             return formatted
         return formatted

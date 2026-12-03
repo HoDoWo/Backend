@@ -7,13 +7,17 @@ from typing import Literal
 import auth
 import firebase_store
 import listing_images
+import logging_config
 import part_suggestions
 import request_helpers
 import schemas
+import seller_telemetry
 import user_names
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 marketplace_router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
+
+logger = logging_config.get_logger(__name__)
 
 
 @marketplace_router.get("/search", response_model=schemas.MarketplaceSearchResponse)
@@ -58,6 +62,7 @@ async def search_filters() -> dict[str, list[str]]:
 
 @marketplace_router.get("/parts/suggest")
 async def suggest_part(
+    request: Request,
     error_code: str | None = Query(default=None, max_length=20),
     symptom: str | None = Query(default=None, max_length=300),
     brand: str | None = Query(default=None, max_length=80),
@@ -74,6 +79,22 @@ async def suggest_part(
         )
     except (firebase_store.FirebaseConfigurationError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail="marketplace persistence is unavailable") from exc
+
+    try:
+        seller_telemetry.record_ai_event(
+            request,
+            part,
+            brand=brand or part_suggestions.brand_in(symptom or ""),
+            source="parts_suggest",
+            metadata={
+                "error_code": (error_code or "").strip() or None,
+                "model": model,
+                "category": category,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - telemetry must not break the suggestion
+        logger.warning("Could not record part-suggestion telemetry: %s", exc)
+
     return {"suggested_part": part}
 
 

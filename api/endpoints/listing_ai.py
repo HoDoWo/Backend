@@ -70,7 +70,7 @@ async def polish_listing(
 async def estimate_listing(
     payload: schemas.ListingEstimateRequest, request: fastapi.Request
 ) -> dict:
-    """Estimate a fair USD price range from every field already filled in."""
+    """Estimate a fair price range in euros from every field already filled in."""
     try:
         return listing_ai.estimate_listing(
             payload.model_dump(), request_language.request_language(request.headers)

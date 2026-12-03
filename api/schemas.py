@@ -255,7 +255,7 @@ class ListingEstimateRequest(BaseModel):
 class ListingEstimateResponse(BaseModel):
     low: float
     high: float
-    currency: str = "USD"
+    currency: str = "EUR"
     rationale: str = ""
 
 

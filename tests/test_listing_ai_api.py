@@ -75,7 +75,7 @@ def test_estimate_passes_every_form_field(monkeypatch):
 
     def estimate(details, language="en"):
         captured.update(details)
-        return {"low": 18.0, "high": 26.0, "currency": "USD", "rationale": "Similar sales."}
+        return {"low": 18.0, "high": 26.0, "currency": "EUR", "rationale": "Similar sales."}
 
     monkeypatch.setattr(listing_ai, "estimate_listing", estimate)
 

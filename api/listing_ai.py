@@ -28,6 +28,8 @@ logger = get_logger(__name__)
 MAX_PART_TEXT = 80
 MAX_DESCRIPTION = 800
 MAX_RATIONALE = 300
+# The currency listings are sold and paid in (Stripe charges euros).
+MARKETPLACE_CURRENCY = "EUR"
 
 SCAN_SYSTEM_PROMPT = """You are a computer-vision tool that reads model and part labels on home \
 appliances and their components. Look at the photo and extract the manufacturer brand, the model \
@@ -46,12 +48,12 @@ as the seller's description (buyers read it as the seller wrote it): never trans
 the rewritten description only, between 30 and 800 characters."""
 
 ESTIMATE_SYSTEM_PROMPT = """You are a pricing assistant for a second-hand appliance and spare-part \
-marketplace. Estimate a realistic selling range in US dollars (whole dollars, not cents) from the \
+marketplace. Estimate a realistic selling range in euros (whole euros, not cents) from the \
 listing details the seller entered. Consider the item kind, category, brand, model, condition and \
 what buyers usually pay in the community market.
 Respond ONLY with a valid JSON object, no prose and no markdown, using exactly this schema:
-{"low": <number>, "high": <number>, "currency": "USD", "rationale": <one short sentence>}
-Return positive prices with low <= high. Do not include dollar signs in the numbers."""
+{"low": <number>, "high": <number>, "currency": "EUR", "rationale": <one short sentence>}
+Return positive prices with low <= high. Do not include currency signs in the numbers."""
 
 
 def _image_data_url(image_path: str) -> str:
@@ -114,7 +116,7 @@ def _positive_number(value: Any) -> float | None:
         number = float(value)
     elif isinstance(value, str):
         try:
-            number = float(value.replace("$", "").replace(",", "").strip())
+            number = float(value.replace("$", "").replace("€", "").replace(",", "").strip())
         except ValueError:
             return None
     else:
@@ -184,7 +186,7 @@ def polish_listing(description: str) -> str:
 
 
 def estimate_listing(details: dict[str, Any], language: str = "en") -> dict[str, Any]:
-    """Estimate a fair USD price range from the form the seller filled in.
+    """Estimate a fair price range in euros, the marketplace currency, from the seller's form.
 
     The rationale is written in [language], the seller's app language (#237).
     """
@@ -226,7 +228,8 @@ def estimate_listing(details: dict[str, Any], language: str = "en") -> dict[str,
     result = {
         "low": round(low, 2),
         "high": round(high, 2),
-        "currency": _optional_text(data.get("currency"), 8) or "USD",
+        # Listings are sold and paid in euros: the range is always in euros (app-kotlin #236).
+        "currency": MARKETPLACE_CURRENCY,
         "rationale": _optional_text(data.get("rationale"), MAX_RATIONALE) or "",
     }
     logger.info("Price estimate finished: %s-%s %s", result["low"], result["high"], result["currency"])

@@ -12,6 +12,7 @@ import firebase_store
 import logging_config
 import partner_products
 import schemas
+import seller_telemetry
 from endpoints import checkout
 
 logger = logging_config.get_logger(__name__)
@@ -52,7 +53,13 @@ async def list_products(
 @partner_products_router.get("/{product_id}", response_model=dict)
 async def get_product(request: fastapi.Request, product_id: ProductId) -> dict[str, Any]:
     checkout._uid(request)
-    return _run(partner_products.get_product, request.state.user, product_id)
+    product = _run(partner_products.get_product, request.state.user, product_id)
+    # This endpoint is the product detail screen of the marketplace: a real view.
+    try:
+        seller_telemetry.record_product_view(request, product)
+    except Exception as exc:  # noqa: BLE001 - telemetry must not break the catalogue
+        logger.warning("Could not record product view for %s: %s", product_id, exc)
+    return product
 
 
 @partner_products_router.post("", response_model=dict, status_code=201)

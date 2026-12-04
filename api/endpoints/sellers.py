@@ -13,12 +13,18 @@ Business model:
 
 from __future__ import annotations
 
+import datetime as dt
 import os
+import re
 import uuid
 from typing import Any, Literal, Optional
 
 import fastapi
+import logging_config
+import seller_telemetry
 from pydantic import BaseModel, Field
+
+logger = logging_config.get_logger(__name__)
 
 sellers_router = fastapi.APIRouter(prefix="/api/sellers", tags=["official sellers"])
 
@@ -381,6 +387,34 @@ class BatchProductIdsRequest(BaseModel):
     status: Optional[Literal["Active", "Paused"]] = None
 
 
+class SellerTelemetryEventRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=120)
+    event_type: Literal[
+        "product_view",
+        "session_start",
+        "ai_diagnostic",
+        "ai_match",
+        "cart_add",
+        "checkout",
+        "return_request",
+        "warranty_escalation",
+    ]
+    session_id: Optional[str] = Field(default=None, max_length=160)
+    product_id: Optional[str] = Field(default=None, max_length=160)
+    sku: Optional[str] = Field(default=None, max_length=120)
+    title: Optional[str] = Field(default=None, max_length=240)
+    category: Optional[str] = Field(default=None, max_length=160)
+    revenue: Optional[float] = Field(default=None, ge=0)
+    user_id: Optional[str] = Field(default=None, max_length=160)
+    source: Optional[str] = Field(default=None, max_length=40)
+    occurred_at: Optional[str | int] = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SellerOrderStatusRequest(BaseModel):
+    status: str = Field(..., min_length=1, max_length=40)
+
+
 def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
     if current_status == "Draft":
         return "Draft"
@@ -391,6 +425,592 @@ def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
     if stock <= 10:
         return "Low Stock"
     return "Active"
+
+
+# ---------------------------------------------------------------------------
+# Analytics & telemetry
+# ---------------------------------------------------------------------------
+
+_RANGE_LABELS = {
+    "7d": "Last 7 Days",
+    "30d": "Last 30 Days",
+    "90d": "Last 90 Days",
+    "ytd": "Year to Date",
+}
+_FULFILLED_STATUSES = {"dispatched", "delivered", "completed", "shipped", "paid"}
+_RETURN_STATUS = re.compile(r"return|refund|cancel", re.IGNORECASE)
+_WARRANTY_STATUS = re.compile(r"warrant|escalat", re.IGNORECASE)
+_NUMERIC_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+def _percent(part: int | float, whole: int | float) -> float:
+    return round((part / whole) * 100, 1) if whole else 0.0
+
+
+def _round_money(value: float) -> float:
+    return round(float(value or 0), 2)
+
+
+def _delta_percent(current: float, previous: float) -> float | None:
+    if previous <= 0:
+        return None
+    return round(((current - previous) / previous) * 100, 1)
+
+
+def _order_total(order: dict[str, Any]) -> float:
+    try:
+        return float(order.get("total") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _order_status(order: dict[str, Any]) -> str:
+    return str(order.get("status") or "").strip().lower()
+
+
+def _from_epoch(value: float) -> dt.datetime | None:
+    milliseconds = value if value > 1e12 else value * 1000 if value > 1e9 else None
+    if milliseconds is None:
+        return None
+    try:
+        return dt.datetime.fromtimestamp(milliseconds / 1000.0)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _parse_order_date(raw: Any, now: dt.datetime) -> dt.datetime | None:
+    """Parse the several shapes orders store: epoch, ISO, ``Today, 14:22``, ``Yesterday``."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return _from_epoch(float(raw))
+
+    text = str(raw).strip()
+    if not text:
+        return None
+    if _NUMERIC_RE.match(text):
+        return _from_epoch(float(text))
+
+    try:
+        parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone().replace(tzinfo=None)
+        return parsed
+    except ValueError:
+        pass
+
+    today = re.match(r"^today(?:\s*,\s*(\d{1,2}):(\d{2}))?", text, re.IGNORECASE)
+    if today:
+        date = dt.datetime(now.year, now.month, now.day)
+        if today.group(1) and today.group(2):
+            date = date.replace(hour=int(today.group(1)), minute=int(today.group(2)))
+        return date
+
+    if re.match(r"^yesterday", text, re.IGNORECASE):
+        date = dt.datetime(now.year, now.month, now.day) - dt.timedelta(days=1)
+        return date.replace(hour=12)
+
+    return None
+
+
+def _to_ms(value: dt.datetime) -> int:
+    return int(value.timestamp() * 1000)
+
+
+def _coerce_ms(raw: Any) -> int | None:
+    """Normalise a client timestamp (epoch seconds/millis or ISO text) to millis."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        value = float(raw)
+        return int(value * 1000) if value < 1e12 else int(value)
+    text = str(raw).strip()
+    if not text:
+        return None
+    if _NUMERIC_RE.match(text):
+        value = float(text)
+        return int(value * 1000) if value < 1e12 else int(value)
+    try:
+        parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return int(parsed.timestamp() * 1000)
+
+
+def _range_window(range_key: str) -> tuple[str, str, dt.datetime, dt.datetime, dt.datetime]:
+    key = range_key if range_key in _RANGE_LABELS else "30d"
+    now = dt.datetime.now()
+    day_start = dt.datetime(now.year, now.month, now.day)
+    if key == "7d":
+        start = day_start - dt.timedelta(days=6)
+    elif key == "90d":
+        start = day_start - dt.timedelta(days=90)
+    elif key == "ytd":
+        start = dt.datetime(now.year, 1, 1)
+    else:
+        start = day_start - dt.timedelta(days=29)
+    duration = now - start
+    return key, _RANGE_LABELS[key], start, start - duration, now
+
+
+def _build_buckets(range_key: str, now: dt.datetime) -> list[dict[str, Any]]:
+    buckets: list[dict[str, Any]] = []
+
+    def add(label: str, start: dt.datetime, end: dt.datetime) -> None:
+        buckets.append(
+            {
+                "label": label,
+                "start": start,
+                "end": end,
+                "revenue": 0.0,
+                "orders": 0,
+                "matched_orders": 0,
+                "product_views": 0,
+                "ai_diagnostics": 0,
+                "ai_matches": 0,
+                "viewed_skus": set(),
+                "sold_skus": set(),
+            }
+        )
+
+    day_start = dt.datetime(now.year, now.month, now.day)
+    if range_key == "7d":
+        first = day_start - dt.timedelta(days=6)
+        for index in range(7):
+            start = first + dt.timedelta(days=index)
+            add(start.strftime("%a"), start, start + dt.timedelta(days=1))
+    elif range_key == "30d":
+        first = day_start - dt.timedelta(days=29)
+        for index in range(6):
+            start = first + dt.timedelta(days=index * 5)
+            add(f"{start.strftime('%b')} {start.day}", start, start + dt.timedelta(days=5))
+    elif range_key == "90d":
+        first = day_start - dt.timedelta(days=90)
+        for index in range(13):
+            start = first + dt.timedelta(days=index * 7)
+            add(f"{start.strftime('%b')} {start.day}", start, start + dt.timedelta(days=7))
+    else:
+        for index in range(now.month):
+            start = dt.datetime(now.year, index + 1, 1)
+            end = dt.datetime(now.year, index + 2, 1) if index + 1 < 12 else dt.datetime(now.year + 1, 1, 1)
+            add(start.strftime("%b"), start, end)
+    return buckets
+
+
+def _bucket_for(buckets: list[dict[str, Any]], when: dt.datetime) -> dict[str, Any] | None:
+    for bucket in buckets:
+        if bucket["start"] <= when < bucket["end"]:
+            return bucket
+    return None
+
+
+def _product_key(product: dict[str, Any] | None) -> str:
+    return str((product or {}).get("sku") or "").strip().lower()
+
+
+def _find_product(
+    order: dict[str, Any],
+    by_sku: dict[str, dict[str, Any]],
+    by_title: dict[str, dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    sku = str(order.get("sku") or "").strip().lower()
+    if sku and sku in by_sku:
+        return by_sku[sku]
+    product_id = str(order.get("product_id") or "").strip()
+    if product_id and product_id in by_id:
+        return by_id[product_id]
+    title = str(order.get("part_needed") or "").strip().lower()
+    return by_title.get(title) if title else None
+
+
+def _event_key(
+    event: dict[str, Any],
+    by_sku: dict[str, dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+) -> str:
+    sku = str(event.get("sku") or "").strip().lower()
+    if sku:
+        return sku
+    product_id = str(event.get("product_id") or "").strip()
+    if product_id:
+        product = by_id.get(product_id)
+        if product:
+            return _product_key(product)
+        return f"id:{product_id.lower()}"
+    return ""
+
+
+def _telemetry_summary(
+    events: list[dict[str, Any]],
+    by_sku: dict[str, dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    views = 0
+    diagnostics = 0
+    matches = 0
+    views_by_sku: dict[str, int] = {}
+    matches_by_sku: dict[str, int] = {}
+    viewed_skus: set[str] = set()
+    sessions: set[str] = set()
+
+    for event in events:
+        event_type = str(event.get("event_type") or "")
+        key = _event_key(event, by_sku, by_id)
+        if event.get("session_id"):
+            sessions.add(str(event["session_id"]))
+        if event_type == "product_view":
+            views += 1
+            if key:
+                views_by_sku[key] = views_by_sku.get(key, 0) + 1
+                viewed_skus.add(key)
+        elif event_type == "ai_diagnostic":
+            diagnostics += 1
+        elif event_type == "ai_match":
+            matches += 1
+            if key:
+                matches_by_sku[key] = matches_by_sku.get(key, 0) + 1
+
+    return {
+        "views": views,
+        "diagnostics": diagnostics,
+        "matches": matches,
+        "views_by_sku": views_by_sku,
+        "matches_by_sku": matches_by_sku,
+        "viewed_skus": viewed_skus,
+        "sessions": sessions,
+    }
+
+
+def _warranty_count(
+    current_orders: list[tuple[dict[str, Any], dt.datetime | None, dict[str, Any] | None]],
+    events: list[dict[str, Any]],
+) -> int:
+    order_ids: set[str] = set()
+    anonymous = 0
+    for order, _when, _product in current_orders:
+        if _WARRANTY_STATUS.search(_order_status(order)):
+            order_id = str(order.get("id") or "")
+            if order_id:
+                order_ids.add(order_id)
+            else:
+                anonymous += 1
+    for event in events:
+        if event.get("event_type") != "warranty_escalation":
+            continue
+        order_id = str((event.get("metadata") or {}).get("order_id") or "")
+        if order_id:
+            order_ids.add(order_id)
+        else:
+            anonymous += 1
+    return len(order_ids) + anonymous
+
+
+def _analytics_payload(company_id: str, range_key: str) -> dict[str, Any]:
+    products = _load_company_products(company_id)
+    orders = _load_company_orders(company_id)
+    key, label, start, previous_start, now = _range_window(range_key)
+
+    by_sku: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    by_id: dict[str, dict[str, Any]] = {}
+    for product in products:
+        sku = _product_key(product)
+        if sku:
+            by_sku[sku] = product
+        title = str(product.get("title") or "").strip().lower()
+        if title:
+            by_title[title] = product
+        product_id = str(product.get("id") or "")
+        if product_id:
+            by_id[product_id] = product
+
+    dated_orders = [
+        (
+            order,
+            _parse_order_date(order.get("created_at"), now),
+            _find_product(order, by_sku, by_title, by_id),
+        )
+        for order in orders
+    ]
+    current_orders = [
+        (order, when, product)
+        for order, when, product in dated_orders
+        if (when or now) >= start and (when or now) <= now
+    ]
+    previous_orders = [
+        (order, when, product)
+        for order, when, product in dated_orders
+        if when is not None and previous_start <= when < start
+    ]
+
+    current_events = seller_telemetry.list_events(company_id, _to_ms(start), _to_ms(now) + 1)
+    previous_events = seller_telemetry.list_events(company_id, _to_ms(previous_start), _to_ms(start))
+    current_telemetry = _telemetry_summary(current_events, by_sku, by_id)
+    previous_telemetry = _telemetry_summary(previous_events, by_sku, by_id)
+
+    revenue = sum(_order_total(order) for order, _when, _product in current_orders)
+    previous_revenue = sum(_order_total(order) for order, _when, _product in previous_orders)
+    matched_orders = [(order, when, product) for order, when, product in current_orders if product]
+    previous_matched = [(order, when, product) for order, when, product in previous_orders if product]
+
+    sold_skus = {
+        _product_key(product) or str(order.get("sku") or "").strip().lower()
+        for order, _when, product in matched_orders
+    }
+    sold_skus.discard("")
+    previous_sold_skus = {
+        _product_key(product) or str(order.get("sku") or "").strip().lower()
+        for order, _when, product in previous_matched
+    }
+    previous_sold_skus.discard("")
+
+    active_skus = [product for product in products if str(product.get("status") or "") != "Draft"]
+
+    fulfilled = [
+        (order, when, product)
+        for order, when, product in current_orders
+        if _order_status(order) in _FULFILLED_STATUSES
+    ]
+    returned = [
+        (order, when, product)
+        for order, when, product in current_orders
+        if _RETURN_STATUS.search(_order_status(order))
+    ]
+    returned_skus = {_product_key(product) for _order, _when, product in returned if product}
+    matched_skus = {_product_key(product) for _order, _when, product in matched_orders if product}
+
+    average_order_value = revenue / len(current_orders) if current_orders else 0.0
+    previous_average_order_value = (
+        previous_revenue / len(previous_orders) if previous_orders else 0.0
+    )
+
+    viewed_skus = current_telemetry["viewed_skus"]
+    converted_viewed = viewed_skus & sold_skus
+    conversion = _percent(len(converted_viewed), len(viewed_skus))
+    previous_conversion = _percent(
+        len(previous_telemetry["viewed_skus"] & previous_sold_skus),
+        len(previous_telemetry["viewed_skus"]),
+    )
+
+    ai_share = _percent(current_telemetry["matches"], current_telemetry["diagnostics"])
+    previous_ai_share = _percent(
+        previous_telemetry["matches"], previous_telemetry["diagnostics"]
+    )
+
+    buckets = _build_buckets(key, now)
+    for order, when, product in current_orders:
+        bucket = _bucket_for(buckets, when or now)
+        if bucket is None:
+            continue
+        bucket["revenue"] += _order_total(order)
+        bucket["orders"] += 1
+        if product:
+            bucket["matched_orders"] += 1
+            bucket_key = _product_key(product)
+            if bucket_key:
+                bucket["sold_skus"].add(bucket_key)
+    for event in current_events:
+        occurred = dt.datetime.fromtimestamp(int(event.get("occurred_at") or 0) / 1000.0)
+        bucket = _bucket_for(buckets, occurred)
+        if bucket is None:
+            continue
+        event_type = str(event.get("event_type") or "")
+        event_key = _event_key(event, by_sku, by_id)
+        if event_type == "product_view":
+            bucket["product_views"] += 1
+            if event_key:
+                bucket["viewed_skus"].add(event_key)
+        elif event_type == "ai_diagnostic":
+            bucket["ai_diagnostics"] += 1
+        elif event_type == "ai_match":
+            bucket["ai_matches"] += 1
+
+    series = [
+        {
+            "label": bucket["label"],
+            "revenue": _round_money(bucket["revenue"]),
+            "orders": bucket["orders"],
+            "matched_orders": bucket["matched_orders"],
+            "ai_matches": bucket["ai_matches"],
+            "product_views": bucket["product_views"],
+        }
+        for bucket in buckets
+    ]
+
+    category_revenue: dict[str, float] = {}
+    for order, _when, product in matched_orders:
+        category = str((product or {}).get("category") or "").strip() or "Uncategorized"
+        category_revenue[category] = category_revenue.get(category, 0.0) + _order_total(order)
+    previous_category_revenue: dict[str, float] = {}
+    for order, _when, product in previous_matched:
+        category = str((product or {}).get("category") or "").strip() or "Uncategorized"
+        previous_category_revenue[category] = (
+            previous_category_revenue.get(category, 0.0) + _order_total(order)
+        )
+
+    total_category_revenue = sum(category_revenue.values())
+    category_rows = [
+        {
+            "name": category,
+            "revenue": _round_money(value),
+            "share": _percent(value, total_category_revenue),
+            "growth_pct": _delta_percent(value, previous_category_revenue.get(category, 0.0)),
+        }
+        for category, value in category_revenue.items()
+    ]
+    category_rows.sort(key=lambda row: (-row["revenue"], row["name"]))
+    fastest_growing = next(
+        (
+            row
+            for row in sorted(
+                (
+                    row
+                    for row in category_rows
+                    if row["growth_pct"] is not None and row["growth_pct"] > 0
+                ),
+                key=lambda row: row["growth_pct"],
+                reverse=True,
+            )
+        ),
+        None,
+    )
+
+    lifetime_sales: dict[str, int] = {}
+    for order in orders:
+        sku = str(order.get("sku") or "").strip().lower()
+        if sku:
+            lifetime_sales[sku] = lifetime_sales.get(sku, 0) + 1
+
+    order_aggregates: dict[str, dict[str, float]] = {}
+    for order, _when, product in matched_orders:
+        sku = _product_key(product)
+        if not sku:
+            continue
+        aggregate = order_aggregates.setdefault(sku, {"orders": 0, "revenue": 0.0})
+        aggregate["orders"] += 1
+        aggregate["revenue"] += _order_total(order)
+
+    top_skus: list[dict[str, Any]] = []
+    for product in products:
+        sku = _product_key(product)
+        aggregate = order_aggregates.get(sku, {"orders": 0, "revenue": 0.0})
+        views = current_telemetry["views_by_sku"].get(sku, 0)
+        matches = current_telemetry["matches_by_sku"].get(sku, 0)
+        if not aggregate["orders"] and not views and not matches:
+            continue
+        top_skus.append(
+            {
+                "sku": str(product.get("sku") or ""),
+                "title": str(product.get("title") or "").strip() or "Untitled product",
+                "stock": int(product.get("stock") or 0),
+                "views": views,
+                "ai_matches": matches,
+                "orders": int(aggregate["orders"]),
+                "matched_orders": int(aggregate["orders"]),
+                "units_sold": max(int(product.get("sales") or 0), lifetime_sales.get(sku, 0)),
+                "revenue": _round_money(aggregate["revenue"]),
+            }
+        )
+    top_skus.sort(
+        key=lambda row: (-row["revenue"], -row["orders"], -row["views"], row["title"])
+    )
+    top_skus = top_skus[:5]
+
+    return_rate = _percent(len(returned), len(current_orders))
+    fitment_accuracy = (
+        _percent(
+            len([sku for sku in matched_skus if sku not in returned_skus]),
+            len(matched_skus),
+        )
+        if matched_skus
+        else 0.0
+    )
+    defect_free_dispatch = _percent(
+        len([order for order, _when, _product in fulfilled if not _RETURN_STATUS.search(_order_status(order))]),
+        len(fulfilled) + len(returned),
+    )
+
+    return {
+        "range": {
+            "key": key,
+            "label": label,
+            "start": start.isoformat(),
+            "end": now.isoformat(),
+        },
+        "kpis": {
+            "gmv": _round_money(revenue),
+            "previous_gmv": _round_money(previous_revenue),
+            "gmv_delta_pct": _delta_percent(revenue, previous_revenue),
+            "gmv_sparkline": [point["revenue"] for point in series],
+            "catalog_conversion": conversion,
+            "conversion_delta_pp": (
+                round(conversion - previous_conversion, 1)
+                if previous_telemetry["viewed_skus"]
+                else None
+            ),
+            "sold_skus": len(sold_skus),
+            "active_skus": len(active_skus),
+            "viewed_skus": len(viewed_skus),
+            "product_views": current_telemetry["views"],
+            "unique_sessions": len(current_telemetry["sessions"]),
+            "conversion_sparkline": [
+                _percent(
+                    len(bucket["viewed_skus"] & bucket["sold_skus"]),
+                    len(bucket["viewed_skus"]),
+                )
+                for bucket in buckets
+            ],
+            "average_order_value": _round_money(average_order_value),
+            "aov_delta_amount": (
+                round(average_order_value - previous_average_order_value, 2)
+                if previous_orders
+                else None
+            ),
+            "fulfilled_orders": len(fulfilled),
+            "aov_sparkline": [
+                _round_money(bucket["revenue"] / bucket["orders"]) if bucket["orders"] else 0
+                for bucket in buckets
+            ],
+            "ai_matched_share": ai_share,
+            "ai_matched_delta_pp": (
+                round(ai_share - previous_ai_share, 1)
+                if previous_telemetry["diagnostics"]
+                else None
+            ),
+            "ai_matches": current_telemetry["matches"],
+            "ai_diagnostics": current_telemetry["diagnostics"],
+            "ai_matched_orders": len(matched_orders),
+            "total_orders": len(current_orders),
+            "ai_matched_sparkline": [
+                _percent(bucket["ai_matches"], bucket["ai_diagnostics"])
+                for bucket in buckets
+            ],
+        },
+        "series": series,
+        "categories": category_rows[:4],
+        "fastest_growing": (
+            {"name": fastest_growing["name"], "growth_pct": fastest_growing["growth_pct"]}
+            if fastest_growing
+            else None
+        ),
+        "top_skus": top_skus,
+        "total_skus": len(products),
+        "total_views": current_telemetry["views"],
+        "total_ai_diagnostics": current_telemetry["diagnostics"],
+        "total_ai_matches": current_telemetry["matches"],
+        "unique_sessions": len(current_telemetry["sessions"]),
+        "quality": {
+            "return_rate": return_rate,
+            "returned_orders": len(returned),
+            "total_orders": len(current_orders),
+            "fitment_accuracy": fitment_accuracy,
+            "defect_free_dispatch": defect_free_dispatch,
+            "warranty_escalations": _warranty_count(current_orders, current_events),
+        },
+    }
 
 
 _CLASSIFICATION_DEFAULTS: dict[str, dict[str, str]] = {
@@ -527,7 +1147,10 @@ def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
                         "id": data.get("order_id") or doc.id,
                         "appliance": data.get("appliance") or first_item.get("title") or "Marketplace Order",
                         "part_needed": data.get("part_needed") or first_item.get("title") or "OEM Part",
-                        "sku": data.get("sku") or first_item.get("product_id") or "",
+                        "sku": data.get("sku") or first_item.get("sku") or first_item.get("product_id") or "",
+                        # Kept separately so an order can be matched to a partner
+                        # product even when the marketplace id is not the SKU.
+                        "product_id": data.get("product_id") or first_item.get("product_id") or "",
                         "customer": data.get("customer") or data.get("uid") or "Buyer",
                         "total": float(total or 0.0),
                         "status": data.get("status") or "Pending Dispatch",
@@ -1163,16 +1786,61 @@ async def list_seller_orders(company_id: str = "bosch-home-appliances") -> dict[
 
 
 @sellers_router.patch("/orders/{order_id}")
-async def dispatch_seller_order(order_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
-    """Mark an order as Dispatched."""
+async def update_seller_order(
+    order_id: str,
+    company_id: str = "bosch-home-appliances",
+    req: Optional[SellerOrderStatusRequest] = None,
+) -> dict[str, Any]:
+    """Update an order status (defaults to Dispatched) and record the telemetry it implies."""
     orders = _load_company_orders(company_id)
     order = next((o for o in orders if o["id"] == order_id), None)
     if not order:
         raise fastapi.HTTPException(status_code=404, detail="Order not found.")
-    order["status"] = "Dispatched"
+    previous_status = str(order.get("status") or "")
+    order["status"] = (req.status.strip() if req and req.status.strip() else "Dispatched")
     _company_orders[company_id] = orders
     _save_order_doc(company_id, order)
+    try:
+        seller_telemetry.record_order_status(
+            company_id=company_id,
+            order_id=order_id,
+            status=order["status"],
+            previous_status=previous_status,
+        )
+    except Exception as exc:  # noqa: BLE001 - telemetry must not break the update
+        logger.warning("Could not record order telemetry for %s: %s", order_id, exc)
     return {"success": True, "order": order}
+
+
+@sellers_router.get("/analytics")
+async def seller_analytics(
+    company_id: str = "bosch-home-appliances",
+    range: str = "30d",
+) -> dict[str, Any]:
+    """Store analytics computed from the seller's real orders and marketplace telemetry."""
+    return _analytics_payload(company_id, range)
+
+
+@sellers_router.post("/telemetry", status_code=201)
+async def record_seller_telemetry(req: SellerTelemetryEventRequest) -> dict[str, Any]:
+    """Accept an explicit telemetry event from a marketplace client or a storefront."""
+    event = seller_telemetry.record_event(
+        company_id=req.company_id,
+        event_type=req.event_type,
+        session_id=req.session_id,
+        user_id=req.user_id or "",
+        product_id=req.product_id or "",
+        sku=req.sku or "",
+        title=req.title or "",
+        category=req.category or "",
+        revenue=req.revenue,
+        source=req.source or "client",
+        occurred_at=_coerce_ms(req.occurred_at),
+        metadata=req.metadata,
+    )
+    if event is None:
+        raise fastapi.HTTPException(status_code=422, detail="unknown telemetry event")
+    return {"success": True, "event": event}
 
 
 @sellers_router.get("/reviews")

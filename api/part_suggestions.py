@@ -264,6 +264,9 @@ def best_part(diagnosis: Diagnosis, parts: Iterable[dict[str, Any]], brand: str 
     return {
         "id": part["id"],
         "type": "part",
+        # Who sells it: the seller dashboard uses this to attribute AI matches.
+        "partner_id": part.get("partner_id") or part.get("company_id") or part.get("seller_id"),
+        "sku": part.get("sku") or part.get("part_number"),
         "name": part.get("title"),
         "brand": part.get("brand"),
         "model": part.get("model"),

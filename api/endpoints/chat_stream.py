@@ -13,6 +13,7 @@ import reinforcement
 import request_helpers
 import request_language
 import response_formatting
+import seller_telemetry
 import time_budget
 from fastapi import HTTPException, Request, datastructures, responses
 from endpoints import chat
@@ -159,6 +160,20 @@ async def chat_stream(request: Request):
             formatted = part_suggestions.attach_to_response(
                 formatted, message, "\n".join(m["content"] for m in conversation_messages)
             )
+            try:
+                seller_telemetry.record_ai_event(
+                    request,
+                    formatted.get("suggested_part"),
+                    brand=formatted.get("brand") or part_suggestions.brand_in(message),
+                    source="chat_stream",
+                    metadata={
+                        "appliance": formatted.get("appliance_name") or reinforcement.appliance_name_from(appliance_raw),
+                        "model": formatted.get("model"),
+                        "is_manual": bool(formatted.get("is_manual")),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - telemetry must not break the stream
+                logger.warning("Could not record chat-stream telemetry: %s", exc)
 
             # Token streaming is retained for ordinary conversations only.
             # Manual/image workflows expose one authoritative final response.

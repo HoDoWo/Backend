@@ -1782,7 +1782,12 @@ async def start_seller_registration(
         "requires_email_verification": True,
         "message": "Enter the verification code sent to your work email.",
     }
-    if not sent and os.getenv("HODOWO_ENV", "dev").strip().lower() != "prod":
+    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
+        "dev",
+        "development",
+        "local",
+        "test",
+    }:
         # Local development has no SMTP provider. Never expose this in prod.
         response["dev_code"] = code
         response["message"] = (
@@ -2188,7 +2193,12 @@ async def invite_seller(
         "invitation": invitation,
         "email_sent": sent,
     }
-    if not sent and os.getenv("HODOWO_ENV", "dev").strip().lower() != "prod":
+    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
+        "dev",
+        "development",
+        "local",
+        "test",
+    }:
         response["message"] = (
             "SMTP is not configured locally; the invitation is recorded and "
             "the colleague can register with this email."

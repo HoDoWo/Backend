@@ -30,7 +30,7 @@ BASE_REGISTRATION = {
 def isolated_state(monkeypatch):
     """Reset seller/company/challenge stores and never touch Firestore."""
     monkeypatch.setattr(sellers, "_db", lambda: None)
-    monkeypatch.delenv("HODOWO_ENV", raising=False)
+    monkeypatch.setenv("HODOWO_ENV", "dev")
     monkeypatch.delenv("SMTP_HOST", raising=False)
     original_companies = copy.deepcopy(sellers._registered_companies)
     original_sellers = copy.deepcopy(sellers._registered_sellers)

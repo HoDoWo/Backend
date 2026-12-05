@@ -1,5 +1,6 @@
 fastapi
 httpx
+dnspython
 langchain
 langchain-openai
 python-multipart

@@ -133,8 +133,14 @@ def _company_is_verified(company: dict[str, Any]) -> bool:
 
 
 def _company_public(company: dict[str, Any]) -> dict[str, Any]:
-    """Company data safe to return to a client (never the DNS challenge token)."""
-    hidden = {"domain_verification", "vat_validation", "verification"}
+    """Company data safe to return to a client (never secrets or invite lists)."""
+    hidden = {
+        "domain_verification",
+        "vat_validation",
+        "verification",
+        "invitations",
+        "pending_domains",
+    }
     return {key: value for key, value in company.items() if key not in hidden}
 
 

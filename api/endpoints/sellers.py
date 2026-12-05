@@ -16,11 +16,14 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import secrets
+import time
 import uuid
 from typing import Any, Literal, Optional
 
 import fastapi
 import logging_config
+import seller_auth
 import seller_telemetry
 from pydantic import BaseModel, Field
 
@@ -53,6 +56,8 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
         "phone": "+49 89 4590 2810",
         "warehouse_location": "Munich Central Depot #1 (Postal Code 81739)",
         "partner_tier": 1,
+        "domains": ["bsh-distribution.de", "bsh-group.com"],
+        "status": "verified",
         "verified": True,
     },
     {
@@ -66,6 +71,8 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
         "phone": "+1 312 555 0199",
         "warehouse_location": "Chicago Logistics Hub #3 (IL 60607)",
         "partner_tier": 2,
+        "domains": ["apexappliancespares.com", "apexspares.com"],
+        "status": "verified",
         "verified": True,
     },
     {
@@ -79,6 +86,8 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
         "phone": "+46 8 738 6000",
         "warehouse_location": "Stockholm Nordic Hub #2 (SE-105 45)",
         "partner_tier": 1,
+        "domains": ["electrolux.com", "electrolux.se"],
+        "status": "verified",
         "verified": True,
     },
 ]
@@ -93,9 +102,344 @@ _registered_sellers: dict[str, dict[str, Any]] = {
         "email": "marcus.vance@bsh-distribution.de",
         "phone": "+49 89 4590 2810",
         "role": "Admin • Parts Specialist",
-        "password": "Password123!",
+        "password_hash": seller_auth.hash_password("Password123!"),
+        "status": "active",
+        "is_admin": True,
+        "email_verified_at": "seed",
+        "verification_method": "seed",
     }
 }
+
+# In-memory fallbacks used when Firestore is not configured (local dev/tests).
+# Firestore keeps the durable copy under seller_registration_challenges.
+_registration_challenges: dict[str, dict[str, Any]] = {}
+_registration_attempts: dict[str, list[float]] = {}
+_REGISTRATION_WINDOW_SECONDS = 3600
+_REGISTRATION_MAX_PER_IP = 10
+_REGISTRATION_MAX_PER_EMAIL = 5
+_REGISTRATION_CHALLENGE_TTL_SECONDS = 900
+_REGISTRATION_MAX_CODE_ATTEMPTS = 5
+
+
+def _now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _company_is_verified(company: dict[str, Any]) -> bool:
+    status = str(company.get("status") or "").strip().lower()
+    if status in {"suspended", "rejected", "pending", "pending_domain", "pending_review"}:
+        return False
+    return bool(company.get("verified")) or status == "verified"
+
+
+def _company_public(company: dict[str, Any]) -> dict[str, Any]:
+    """Company data safe to return to a client (never the DNS challenge token)."""
+    hidden = {"domain_verification", "vat_validation", "verification"}
+    return {key: value for key, value in company.items() if key not in hidden}
+
+
+def _seller_public(seller: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": seller.get("id"),
+        "company_id": seller.get("company_id"),
+        "full_name": seller.get("full_name"),
+        "email": seller.get("email"),
+        "role": seller.get("role"),
+        "phone": seller.get("phone", ""),
+        "status": seller.get("status", "active"),
+        "is_admin": bool(seller.get("is_admin")),
+    }
+
+
+def _get_company(company_id: str) -> dict[str, Any] | None:
+    company = _registered_companies.get(company_id)
+    if company:
+        return company
+    db = _db()
+    if db is not None:
+        try:
+            snap = db.collection("partners").document(company_id).get()
+            if snap.exists:
+                data = snap.to_dict() or {}
+                data.setdefault("id", company_id)
+                data.setdefault("legal_name", data.get("name") or company_id)
+                _registered_companies[company_id] = data
+                return data
+        except Exception:
+            pass
+    return None
+
+
+def _save_company(company: dict[str, Any]) -> None:
+    company_id = str(company.get("id") or "")
+    if not company_id:
+        return
+    _registered_companies[company_id] = company
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("partners").document(company_id).set(
+                {
+                    **company,
+                    "name": company.get("legal_name") or company.get("name") or company_id,
+                    "active": _company_is_verified(company),
+                    "commission_pct": 0.08 if company.get("partner_tier") == 1 else 0.12,
+                },
+                merge=True,
+            )
+        except Exception:
+            pass
+
+
+def _find_seller_by_email(email: str) -> dict[str, Any] | None:
+    email_clean = seller_auth.normalize_email(email)
+    seller = _registered_sellers.get(email_clean)
+    if seller:
+        return seller
+    db = _db()
+    if db is not None:
+        try:
+            snap = db.collection("official_sellers").document(email_clean).get()
+            if snap.exists:
+                data = snap.to_dict() or {}
+                if data:
+                    _registered_sellers[email_clean] = data
+                    return data
+        except Exception:
+            pass
+    return None
+
+
+def _find_seller_by_id(seller_id: str) -> dict[str, Any] | None:
+    if not seller_id:
+        return None
+    for seller in _registered_sellers.values():
+        if str(seller.get("id")) == seller_id:
+            return seller
+    db = _db()
+    if db is not None:
+        try:
+            for snap in (
+                db.collection("official_sellers")
+                .where("id", "==", seller_id)
+                .limit(1)
+                .stream()
+            ):
+                data = snap.to_dict() or {}
+                if data:
+                    _registered_sellers[seller_auth.normalize_email(str(data.get("email") or ""))] = data
+                    return data
+        except Exception:
+            pass
+    return None
+
+
+def _all_sellers() -> list[dict[str, Any]]:
+    sellers = list(_registered_sellers.values())
+    db = _db()
+    if db is not None:
+        try:
+            for snap in db.collection("official_sellers").stream():
+                data = snap.to_dict() or {}
+                email = seller_auth.normalize_email(str(data.get("email") or ""))
+                if email and email not in _registered_sellers:
+                    _registered_sellers[email] = data
+                    sellers.append(data)
+        except Exception:
+            pass
+    return sellers
+
+
+def _save_seller(seller: dict[str, Any]) -> None:
+    email = seller_auth.normalize_email(str(seller.get("email") or ""))
+    if not email:
+        return
+    _registered_sellers[email] = seller
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("official_sellers").document(email).set(seller)
+        except Exception:
+            pass
+
+
+def _company_domains(company: dict[str, Any]) -> set[str]:
+    """Verified company domains plus domains of its active sellers."""
+    domains = {
+        seller_auth.normalize_domain(str(domain))
+        for domain in company.get("domains", [])
+        if str(domain).strip()
+    }
+    company_id = str(company.get("id") or "")
+    for seller in _all_sellers():
+        if str(seller.get("company_id")) != company_id:
+            continue
+        if str(seller.get("status") or "active") != "active":
+            continue
+        email = str(seller.get("email") or "")
+        if seller_auth.is_corporate_email(email):
+            domains.add(seller_auth.email_domain(email))
+    return {domain for domain in domains if domain}
+
+
+def _is_admin(seller: dict[str, Any]) -> bool:
+    return bool(seller.get("is_admin")) or "admin" in str(seller.get("role") or "").lower()
+
+
+def _seller_session(request: fastapi.Request) -> dict[str, Any]:
+    """Resolve the signed seller session and require an active account/company."""
+    claims = seller_auth.decode_seller_token(request.headers.get("authorization"))
+    seller = _find_seller_by_id(str(claims.get("sub") or "")) or _find_seller_by_email(
+        str(claims.get("email") or "")
+    )
+    if not seller:
+        raise fastapi.HTTPException(status_code=401, detail="Seller account not found.")
+    status = str(seller.get("status") or "active")
+    if status != "active":
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                "message": "This seller account is not active yet.",
+                "status": status,
+            },
+        )
+    company = _get_company(str(seller.get("company_id") or ""))
+    if not company:
+        raise fastapi.HTTPException(status_code=403, detail="Seller company not found.")
+    if not _company_is_verified(company):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                "message": "The company is still pending verification.",
+                "status": company.get("status"),
+            },
+        )
+    return seller
+
+
+def _require_company(request: fastapi.Request, company_id: str | None) -> str:
+    """Return the session company and reject attempts to address another one."""
+    seller = _seller_session(request)
+    session_company = str(seller.get("company_id") or "")
+    requested = (company_id or "").strip()
+    if requested and requested != session_company:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail="You do not have access to that company.",
+        )
+    return session_company
+
+
+def _require_admin(request: fastapi.Request) -> dict[str, Any]:
+    seller = _seller_session(request)
+    if not _is_admin(seller):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail="Only company administrators can perform this action.",
+        )
+    return seller
+
+
+def _challenge_ref(challenge_id: str):
+    db = _db()
+    if db is None:
+        return None
+    try:
+        return db.collection("seller_registration_challenges").document(challenge_id)
+    except Exception:
+        return None
+
+
+def _save_challenge(challenge_id: str, challenge: dict[str, Any]) -> None:
+    _registration_challenges[challenge_id] = challenge
+    ref = _challenge_ref(challenge_id)
+    if ref is not None:
+        try:
+            ref.set(challenge)
+        except Exception:
+            pass
+
+
+def _get_challenge(challenge_id: str) -> dict[str, Any] | None:
+    challenge = _registration_challenges.get(challenge_id)
+    if challenge:
+        return challenge
+    ref = _challenge_ref(challenge_id)
+    if ref is not None:
+        try:
+            snap = ref.get()
+            if snap.exists:
+                data = snap.to_dict() or {}
+                _registration_challenges[challenge_id] = data
+                return data
+        except Exception:
+            pass
+    return None
+
+
+def _delete_challenge(challenge_id: str) -> None:
+    _registration_challenges.pop(challenge_id, None)
+    ref = _challenge_ref(challenge_id)
+    if ref is not None:
+        try:
+            ref.delete()
+        except Exception:
+            pass
+
+
+def _rate_limit_registration(ip: str, email: str) -> None:
+    now = time.time()
+    for key, limit in ((f"ip:{ip}", _REGISTRATION_MAX_PER_IP), (f"email:{email}", _REGISTRATION_MAX_PER_EMAIL)):
+        bucket = [
+            stamp
+            for stamp in _registration_attempts.get(key, [])
+            if now - stamp < _REGISTRATION_WINDOW_SECONDS
+        ]
+        if len(bucket) >= limit:
+            raise fastapi.HTTPException(
+                status_code=429,
+                detail="Too many registration attempts. Please try again later.",
+            )
+        bucket.append(now)
+        _registration_attempts[key] = bucket
+
+
+def _activate_sellers_for_company(
+    company_id: str, from_statuses: set[str]
+) -> list[dict[str, Any]]:
+    activated: list[dict[str, Any]] = []
+    for seller in _all_sellers():
+        if str(seller.get("company_id")) != company_id:
+            continue
+        if str(seller.get("status") or "") not in from_statuses:
+            continue
+        seller["status"] = "active"
+        seller["activated_at"] = _now_iso()
+        _save_seller(seller)
+        activated.append(_seller_public(seller))
+    return activated
+
+
+def _company_admins(company_id: str) -> list[dict[str, Any]]:
+    return [
+        seller
+        for seller in _all_sellers()
+        if str(seller.get("company_id")) == company_id
+        and str(seller.get("status") or "active") == "active"
+        and _is_admin(seller)
+    ]
+
+
+def _notify_company_admins(company: dict[str, Any], pending_seller: dict[str, Any]) -> None:
+    """Log (and later email) the admins that a colleague is waiting for approval."""
+    admins = _company_admins(str(company.get("id") or ""))
+    logger.info(
+        "Seller %s is awaiting approval to join %s (%d admin(s) notified).",
+        pending_seller.get("email"),
+        company.get("legal_name") or company.get("id"),
+        len(admins),
+    )
+
 
 # Seed inventory products per company
 _company_products: dict[str, list[dict[str, Any]]] = {
@@ -291,6 +635,26 @@ class SellerRegisterRequest(BaseModel):
 class SellerLoginRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=254)
     password: str
+
+
+class SellerRegisterVerifyRequest(BaseModel):
+    registration_id: str = Field(..., min_length=8, max_length=200)
+    code: str = Field(..., min_length=4, max_length=10)
+
+
+class DomainCheckRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=253)
+    token: str = Field(..., min_length=8, max_length=200)
+
+
+class VatValidationRequest(DomainCheckRequest):
+    vat_id: str = Field(..., min_length=3, max_length=50)
+
+
+class SellerInviteRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    full_name: str = Field(default="", max_length=120)
+    role: str = Field(default="Parts Specialist", max_length=120)
 
 
 class ProductMediaItem(BaseModel):
@@ -1248,174 +1612,647 @@ def _compute_company_rating(company_id: str, products: list[dict[str, Any]]) -> 
 
 @sellers_router.get("/companies")
 async def list_companies(q: Optional[str] = None) -> dict[str, Any]:
-    """Return registered companies for the seller registration autocomplete."""
-    results = list(_registered_companies.values())
+    """Return only verified companies for the seller registration autocomplete.
+
+    Pending companies are deliberately hidden: otherwise an attacker could
+    register a well-known name first and appear as a legitimate option to the
+    next seller.
+    """
+    results = [c for c in _registered_companies.values() if _company_is_verified(c)]
     if q and q.strip():
         needle = q.strip().lower()
         results = [
             c
             for c in results
-            if needle in c["legal_name"].lower() or needle in c["vat_id"].lower()
+            if needle in str(c.get("legal_name", "")).lower()
+            or needle in str(c.get("vat_id", "")).lower()
         ]
-    return {"companies": results}
+    return {"companies": [_company_public(c) for c in results]}
 
 
-@sellers_router.post("/register", status_code=201)
-async def register_seller(req: SellerRegisterRequest) -> dict[str, Any]:
-    """Register an official seller person and link/create their company."""
-    email_clean = req.email.lower().strip()
-    if email_clean in _registered_sellers:
+@sellers_router.post("/register/start", status_code=202)
+async def start_seller_registration(
+    req: SellerRegisterRequest, request: fastapi.Request
+) -> dict[str, Any]:
+    """Validate the registration, decide the verification path and send an OTP.
+
+    Existing company + matching corporate domain -> an admin must approve.
+    Existing company + unknown domain           -> manual review.
+    New company                                 -> domain (DNS TXT) verification.
+    """
+    email = seller_auth.normalize_email(req.email)
+    if not seller_auth.is_corporate_email(email):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=(
+                "Use a valid corporate work email. Consumer mailboxes (Gmail, "
+                "Outlook, etc.) and disposable addresses cannot verify a company."
+            ),
+        )
+    if _find_seller_by_email(email):
         raise fastapi.HTTPException(
             status_code=409,
             detail="A seller with this corporate work email is already registered.",
         )
 
-    company_id = req.company_id
-    if company_id and company_id in _registered_companies:
-        company = _registered_companies[company_id]
+    client_ip = request.client.host if request.client else "unknown"
+    _rate_limit_registration(client_ip, email)
+
+    domain = seller_auth.email_domain(email)
+    company: dict[str, Any] | None = None
+    if req.company_id:
+        company = _get_company(req.company_id)
+        if not company:
+            raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+        if not _company_is_verified(company):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=(
+                    "That company is still pending verification. Ask an existing "
+                    "administrator to invite you instead."
+                ),
+            )
     else:
-        matched = next(
+        company = next(
             (
                 c
                 for c in _registered_companies.values()
-                if c["legal_name"].lower() == req.company_name.lower().strip()
-                or (req.vat_id and c["vat_id"].lower() == req.vat_id.lower().strip())
+                if _company_is_verified(c)
+                and (
+                    str(c.get("legal_name", "")).strip().lower()
+                    == req.company_name.strip().lower()
+                    or (
+                        req.vat_id
+                        and str(c.get("vat_id", "")).strip().lower()
+                        == req.vat_id.strip().lower()
+                    )
+                )
             ),
             None,
         )
-        if matched:
-            company = matched
-            company_id = company["id"]
-        else:
-            company_id = f"comp-{uuid.uuid4().hex[:8]}"
-            classification_labels = {
-                "oem": "OEM Manufacturer & Tier 1 Supplier",
-                "depot": "Independent Repair Depot (Large Scale)",
-                "refurb": "Authorized Refurbisher (Certified Grade-A)",
-                "aftermarket": "Aftermarket Precision Fabricator",
-            }
-            legal_clean = req.company_name.strip()
-            company = {
-                "id": company_id,
-                "legal_name": legal_clean,
-                "short_name": f"{legal_clean.split()[0]} Official Partner",
-                "display_hub": f"{legal_clean.split()[0]} Logistics Hub",
-                "classification": req.classification,
-                "classification_label": classification_labels.get(req.classification, req.classification),
-                "vat_id": req.vat_id.strip(),
-                "phone": req.phone.strip(),
-                "warehouse_location": req.warehouse_location.strip(),
-                "partner_tier": 1 if req.classification == "oem" else 2,
-                "verified": True,
-            }
-            _registered_companies[company_id] = company
-            _ensure_company_seed(company_id)
-            db = _db()
-            if db is not None:
-                try:
-                    db.collection("partners").document(company_id).set(
-                        {
-                            **company,
-                            "name": company["legal_name"],
-                            "active": True,
-                            "commission_pct": 0.08 if company["partner_tier"] == 1 else 0.12,
-                        },
-                        merge=True,
-                    )
-                except Exception:
-                    pass
 
-    seller_id = str(uuid.uuid4().int)[:4]
-    seller_data = {
+    if company is None:
+        pending = next(
+            (
+                c
+                for c in _registered_companies.values()
+                if domain
+                in {
+                    seller_auth.normalize_domain(str(d))
+                    for d in c.get("pending_domains", [])
+                }
+                and str(c.get("status") or "") in {"pending_domain", "pending_review"}
+            ),
+            None,
+        )
+        if pending:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=(
+                    "A company registration for this email domain is already "
+                    "awaiting verification. Ask your colleague to finish it or "
+                    "contact support."
+                ),
+            )
+        intended_status = "pending_domain"
+        verification_path = "domain_verification"
+    else:
+        invited = any(
+            seller_auth.normalize_email(str(invite.get("email") or "")) == email
+            for invite in company.get("invitations", [])
+        )
+        allowed_domains = _company_domains(company)
+        if invited:
+            intended_status = "active"
+            verification_path = "invitation"
+        elif seller_auth.domain_in_list(domain, allowed_domains):
+            intended_status = "pending_admin_approval"
+            verification_path = "admin_approval"
+        else:
+            intended_status = "pending_review"
+            verification_path = "manual_review"
+
+    challenge_id = secrets.token_urlsafe(24)
+    code = seller_auth.generate_otp()
+    challenge = {
+        "id": challenge_id,
+        "email": email,
+        "code_hash": seller_auth.hash_otp(challenge_id, code),
+        "created_at": time.time(),
+        "expires_at": time.time() + _REGISTRATION_CHALLENGE_TTL_SECONDS,
+        "attempts": 0,
+        "company_id": company["id"] if company else None,
+        "intended_status": intended_status,
+        "verification_path": verification_path,
+        "domain": domain,
+        "payload": {
+            "company_name": req.company_name.strip(),
+            "classification": req.classification,
+            "vat_id": req.vat_id.strip(),
+            "warehouse_location": req.warehouse_location.strip(),
+            "phone": req.phone.strip(),
+            "contact_name": req.contact_name.strip(),
+            "password_hash": seller_auth.hash_password(req.password),
+        },
+    }
+    _save_challenge(challenge_id, challenge)
+
+    sent = seller_auth.send_verification_email(
+        email, code, req.company_name.strip()
+    )
+    response: dict[str, Any] = {
+        "success": True,
+        "registration_id": challenge_id,
+        "email": email,
+        "domain": domain,
+        "company_id": company["id"] if company else None,
+        "company_name": company.get("legal_name") if company else req.company_name.strip(),
+        "verification_path": verification_path,
+        "requires_email_verification": True,
+        "message": "Enter the verification code sent to your work email.",
+    }
+    if not sent and os.getenv("HODOWO_ENV", "dev").strip().lower() != "prod":
+        # Local development has no SMTP provider. Never expose this in prod.
+        response["dev_code"] = code
+        response["message"] = (
+            "SMTP is not configured locally; use the development code shown below."
+        )
+    return response
+
+
+@sellers_router.post("/register/verify", status_code=201)
+async def verify_seller_registration(
+    req: SellerRegisterVerifyRequest,
+) -> dict[str, Any]:
+    """Consume the OTP and create the seller/company in the right pending state."""
+    challenge = _get_challenge(req.registration_id)
+    if not challenge:
+        raise fastapi.HTTPException(
+            status_code=404, detail="Registration challenge not found or already used."
+        )
+    if float(challenge.get("expires_at", 0)) < time.time():
+        _delete_challenge(req.registration_id)
+        raise fastapi.HTTPException(
+            status_code=410, detail="The verification code expired. Please start again."
+        )
+    if int(challenge.get("attempts", 0)) >= _REGISTRATION_MAX_CODE_ATTEMPTS:
+        raise fastapi.HTTPException(
+            status_code=429,
+            detail="Too many incorrect codes. Please start the registration again.",
+        )
+    if not seller_auth.verify_otp(
+        req.registration_id, req.code, str(challenge.get("code_hash") or "")
+    ):
+        challenge["attempts"] = int(challenge.get("attempts", 0)) + 1
+        _save_challenge(req.registration_id, challenge)
+        raise fastapi.HTTPException(status_code=400, detail="Incorrect verification code.")
+
+    _delete_challenge(req.registration_id)
+    payload = challenge.get("payload") or {}
+    email = str(challenge.get("email") or "")
+    if _find_seller_by_email(email):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail="A seller with this corporate work email is already registered.",
+        )
+
+    company_id = str(challenge.get("company_id") or "")
+    company = _get_company(company_id) if company_id else None
+    is_new_company = company is None
+    domain = str(challenge.get("domain") or seller_auth.email_domain(email))
+    vat_validation = (
+        await seller_auth.validate_vat(str(payload.get("vat_id") or ""))
+        if is_new_company
+        else {}
+    )
+
+    if is_new_company:
+        company_id = f"comp-{uuid.uuid4().hex[:8]}"
+        legal_name = str(payload.get("company_name") or "").strip()
+        first_word = legal_name.split()[0] if legal_name.split() else legal_name
+        classification = str(payload.get("classification") or "oem")
+        classification_labels = {
+            "oem": "OEM Manufacturer & Tier 1 Supplier",
+            "depot": "Independent Repair Depot (Large Scale)",
+            "refurb": "Authorized Refurbisher (Certified Grade-A)",
+            "aftermarket": "Aftermarket Precision Fabricator",
+        }
+        domain_token = secrets.token_urlsafe(18)
+        company_status = "pending_review" if vat_validation.get("valid") is False else "pending_domain"
+        company = {
+            "id": company_id,
+            "legal_name": legal_name,
+            "short_name": f"{first_word} Official Partner",
+            "display_hub": f"{first_word} Logistics Hub",
+            "classification": classification,
+            "classification_label": classification_labels.get(
+                classification, classification
+            ),
+            "vat_id": str(payload.get("vat_id") or "").strip(),
+            "phone": str(payload.get("phone") or "").strip(),
+            "warehouse_location": str(payload.get("warehouse_location") or "").strip(),
+            "partner_tier": 1 if classification == "oem" else 2,
+            "domains": [],
+            "pending_domains": [domain],
+            "domain_verification": {
+                "domain": domain,
+                "token": domain_token,
+                "record_name": seller_auth.verification_record_name(domain),
+                "record_value": f"hodowo-verify={domain_token}",
+                "verified": False,
+            },
+            "vat_validation": vat_validation,
+            "status": company_status,
+            "verified": False,
+        }
+        _save_company(company)
+    elif not _company_is_verified(company):
+        raise fastapi.HTTPException(
+            status_code=409, detail="That company is no longer accepting registrations."
+        )
+
+    seller_id = str(uuid.uuid4().int)[:8]
+    seller_status = str(
+        challenge.get("intended_status")
+        or ("pending_domain" if is_new_company else "pending_review")
+    )
+    seller = {
         "id": seller_id,
         "company_id": company_id,
-        "full_name": req.contact_name.strip(),
-        "email": email_clean,
-        "phone": req.phone.strip(),
-        "role": "Admin • Parts Specialist",
-        "password": req.password,
+        "full_name": str(payload.get("contact_name") or "").strip(),
+        "email": email,
+        "phone": str(payload.get("phone") or "").strip(),
+        "role": "Admin - Parts Specialist" if is_new_company else "Parts Specialist",
+        "password_hash": payload.get("password_hash"),
+        "status": seller_status,
+        "is_admin": is_new_company,
+        "email_verified_at": _now_iso(),
+        "verification_method": str(challenge.get("verification_path") or "email"),
+        "created_at": _now_iso(),
     }
-    _registered_sellers[email_clean] = seller_data
-    db = _db()
-    if db is not None:
-        try:
-            db.collection("official_sellers").document(email_clean).set(seller_data)
-        except Exception:
-            pass
+    _save_seller(seller)
+    if company is not None and seller_status == "pending_admin_approval":
+        _notify_company_admins(company, seller)
+    if company is not None and str(challenge.get("verification_path")) == "invitation":
+        company["invitations"] = [
+            invite
+            for invite in company.get("invitations", [])
+            if seller_auth.normalize_email(str(invite.get("email") or "")) != email
+        ]
+        _save_company(company)
+
+    verification: dict[str, Any] = {
+        "path": challenge.get("verification_path"),
+        "status": seller_status,
+        "company_status": company.get("status") if company else None,
+    }
+    if is_new_company and company is not None:
+        domain_info = company.get("domain_verification") or {}
+        verification.update(
+            {
+                "company_id": company_id,
+                "domain": domain,
+                "record_name": domain_info.get("record_name"),
+                "record_value": domain_info.get("record_value"),
+                "token": domain_info.get("token"),
+                "vat": vat_validation,
+            }
+        )
+        verification["message"] = (
+            "Add the DNS TXT record below, then check verification. "
+            "Your account activates automatically once the domain is confirmed."
+        )
+    elif seller_status == "pending_admin_approval":
+        verification["message"] = (
+            "Your email is verified. An existing administrator of the company "
+            "must approve your access before you can sign in."
+        )
+    elif seller_status == "active":
+        verification["message"] = (
+            "Your email is verified and your invitation is confirmed. "
+            "You can sign in now."
+        )
+    else:
+        verification["message"] = (
+            "Your email is verified, but the company needs a manual review "
+            "before your account is activated."
+        )
 
     return {
         "success": True,
-        "seller": {
-            "id": seller_id,
-            "company_id": company_id,
-            "full_name": seller_data["full_name"],
-            "email": seller_data["email"],
-            "role": seller_data["role"],
-            "phone": seller_data["phone"],
-        },
-        "company": company,
-        "token": f"seller-token-{seller_id}",
+        "status": seller_status,
+        "seller": _seller_public(seller),
+        "company": _company_public(company) if company else None,
+        "verification": verification,
     }
+
+
+@sellers_router.post("/companies/{company_id}/domain/check")
+async def check_company_domain(
+    company_id: str, req: DomainCheckRequest
+) -> dict[str, Any]:
+    """Check the DNS TXT record and activate a new company when it matches."""
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    domain_info = company.get("domain_verification") or {}
+    domain = seller_auth.normalize_domain(req.domain)
+    expected_token = str(domain_info.get("token") or "")
+    if not expected_token or not secrets.compare_digest(expected_token, req.token):
+        raise fastapi.HTTPException(
+            status_code=403, detail="Invalid domain verification token."
+        )
+    if domain != seller_auth.normalize_domain(str(domain_info.get("domain") or "")):
+        raise fastapi.HTTPException(
+            status_code=400, detail="Domain does not match the pending registration."
+        )
+    if not seller_auth.verify_domain_txt(domain, req.token):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    "The DNS TXT record was not found yet. DNS changes can take "
+                    "a few minutes to propagate."
+                ),
+                "record_name": seller_auth.verification_record_name(domain),
+                "record_value": f"hodowo-verify={req.token}",
+            },
+        )
+
+    domains = {
+        seller_auth.normalize_domain(str(d))
+        for d in company.get("domains", [])
+        if str(d).strip()
+    }
+    domains.add(domain)
+    company["domains"] = sorted(domains)
+    company["pending_domains"] = [
+        d
+        for d in company.get("pending_domains", [])
+        if seller_auth.normalize_domain(str(d)) != domain
+    ]
+    domain_info["verified"] = True
+    domain_info["verified_at"] = _now_iso()
+    company["domain_verification"] = domain_info
+    company["domain_verified_at"] = _now_iso()
+    if company.get("status") == "pending_domain":
+        company["status"] = "verified"
+        company["verified"] = True
+    if (company.get("vat_validation") or {}).get("valid") is False:
+        company["status"] = "pending_review"
+        company["verified"] = False
+    _save_company(company)
+
+    activated = (
+        _activate_sellers_for_company(company_id, {"pending_domain"})
+        if company.get("status") == "verified"
+        else []
+    )
+    return {
+        "success": True,
+        "company": _company_public(company),
+        "activated_sellers": activated,
+        "requires_login": bool(activated),
+    }
+
+
+@sellers_router.post("/companies/{company_id}/vat/validate")
+async def validate_company_vat(
+    company_id: str, req: VatValidationRequest
+) -> dict[str, Any]:
+    """Re-run VIES validation for a pending company (domain token required)."""
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    domain_info = company.get("domain_verification") or {}
+    if not domain_info or not secrets.compare_digest(
+        str(domain_info.get("token") or ""), req.token
+    ):
+        raise fastapi.HTTPException(
+            status_code=403, detail="Invalid domain verification token."
+        )
+    if seller_auth.normalize_domain(req.domain) != seller_auth.normalize_domain(
+        str(domain_info.get("domain") or "")
+    ):
+        raise fastapi.HTTPException(
+            status_code=400, detail="Domain does not match the pending registration."
+        )
+
+    result = await seller_auth.validate_vat(req.vat_id)
+    company["vat_id"] = req.vat_id.strip()
+    company["vat_validation"] = result
+    if result.get("valid") is True:
+        if (company.get("domain_verification") or {}).get("verified"):
+            company["status"] = "verified"
+            company["verified"] = True
+    elif result.get("valid") is False:
+        company["status"] = "pending_review"
+        company["verified"] = False
+    _save_company(company)
+
+    activated = (
+        _activate_sellers_for_company(company_id, {"pending_domain"})
+        if company.get("status") == "verified"
+        else []
+    )
+    return {
+        "success": True,
+        "vat": result,
+        "company": _company_public(company),
+        "activated_sellers": activated,
+        "requires_login": bool(activated),
+    }
+
+
+@sellers_router.get("/invitations")
+async def list_seller_invitations(request: fastapi.Request) -> dict[str, Any]:
+    """List colleagues an administrator has pre-approved to register."""
+    admin = _require_admin(request)
+    company = _get_company(str(admin.get("company_id") or ""))
+    invitations = company.get("invitations", []) if company else []
+    return {"invitations": invitations}
+
+
+@sellers_router.post("/invitations", status_code=201)
+async def invite_seller(
+    req: SellerInviteRequest, request: fastapi.Request
+) -> dict[str, Any]:
+    """Pre-approve a colleague so their verified email activates immediately."""
+    admin = _require_admin(request)
+    company = _get_company(str(admin.get("company_id") or ""))
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+
+    email = seller_auth.normalize_email(req.email)
+    if not seller_auth.is_corporate_email(email):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail="Invite a valid corporate work email, not a consumer mailbox.",
+        )
+    if _find_seller_by_email(email):
+        raise fastapi.HTTPException(
+            status_code=409, detail="That seller is already registered."
+        )
+
+    invitations = [
+        invite
+        for invite in company.get("invitations", [])
+        if seller_auth.normalize_email(str(invite.get("email") or "")) != email
+    ]
+    invitation = {
+        "email": email,
+        "full_name": req.full_name.strip(),
+        "role": req.role.strip() or "Parts Specialist",
+        "invited_by": admin.get("email"),
+        "invited_at": _now_iso(),
+    }
+    invitations.append(invitation)
+    company["invitations"] = invitations
+    _save_company(company)
+
+    sent = seller_auth.send_invitation_email(
+        email, str(company.get("legal_name") or company.get("id")), str(admin.get("full_name") or "")
+    )
+    response: dict[str, Any] = {
+        "success": True,
+        "invitation": invitation,
+        "email_sent": sent,
+    }
+    if not sent and os.getenv("HODOWO_ENV", "dev").strip().lower() != "prod":
+        response["message"] = (
+            "SMTP is not configured locally; the invitation is recorded and "
+            "the colleague can register with this email."
+        )
+    return response
+
+
+@sellers_router.get("/approvals")
+async def list_pending_approvals(request: fastapi.Request) -> dict[str, Any]:
+    """List colleagues waiting for an administrator of the same company."""
+    admin = _require_admin(request)
+    company_id = str(admin.get("company_id") or "")
+    pending = [
+        seller
+        for seller in _all_sellers()
+        if str(seller.get("company_id")) == company_id
+        and str(seller.get("status") or "")
+        in {"pending_admin_approval", "pending_review"}
+    ]
+    return {"approvals": [_seller_public(seller) for seller in pending]}
+
+
+@sellers_router.post("/approvals/{seller_id}/approve")
+async def approve_pending_seller(
+    seller_id: str, request: fastapi.Request
+) -> dict[str, Any]:
+    admin = _require_admin(request)
+    target = _find_seller_by_id(seller_id)
+    if not target or str(target.get("company_id")) != str(admin.get("company_id")):
+        raise fastapi.HTTPException(status_code=404, detail="Pending seller not found.")
+    if str(target.get("status") or "") not in {
+        "pending_admin_approval",
+        "pending_review",
+    }:
+        raise fastapi.HTTPException(
+            status_code=409, detail="This seller is not waiting for approval."
+        )
+    target["status"] = "active"
+    target["approved_by"] = admin.get("id")
+    target["approved_at"] = _now_iso()
+    _save_seller(target)
+    return {"success": True, "seller": _seller_public(target)}
+
+
+@sellers_router.post("/approvals/{seller_id}/reject")
+async def reject_pending_seller(
+    seller_id: str, request: fastapi.Request
+) -> dict[str, Any]:
+    admin = _require_admin(request)
+    target = _find_seller_by_id(seller_id)
+    if not target or str(target.get("company_id")) != str(admin.get("company_id")):
+        raise fastapi.HTTPException(status_code=404, detail="Pending seller not found.")
+    if str(target.get("status") or "") not in {
+        "pending_admin_approval",
+        "pending_review",
+    }:
+        raise fastapi.HTTPException(
+            status_code=409, detail="This seller is not waiting for approval."
+        )
+    target["status"] = "rejected"
+    target["rejected_by"] = admin.get("id")
+    target["rejected_at"] = _now_iso()
+    _save_seller(target)
+    return {"success": True, "seller": _seller_public(target)}
 
 
 @sellers_router.post("/login")
 async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
-    """Authenticate an official seller person and return their profile with company details."""
-    email_clean = req.email.lower().strip()
-    seller = _registered_sellers.get(email_clean)
-    if not seller:
-        db = _db()
-        if db is not None:
-            try:
-                snap = db.collection("official_sellers").document(email_clean).get()
-                if snap.exists:
-                    seller = snap.to_dict()
-                    if seller:
-                        _registered_sellers[email_clean] = seller
-            except Exception:
-                pass
+    """Authenticate an active seller and return a signed session token."""
+    email_clean = seller_auth.normalize_email(req.email)
+    seller = _find_seller_by_email(email_clean)
+    stored = None
+    if seller:
+        stored = seller.get("password_hash") or seller.get("password")
+    if not seller or not seller_auth.verify_password(req.password, stored):
+        raise fastapi.HTTPException(
+            status_code=401, detail="Invalid business email or password."
+        )
 
-    if not seller or seller["password"] != req.password:
-        raise fastapi.HTTPException(status_code=401, detail="Invalid business email or password.")
+    if seller_auth.password_needs_rehash(stored):
+        seller["password_hash"] = seller_auth.hash_password(req.password)
+        seller.pop("password", None)
+        _save_seller(seller)
 
-    company = _registered_companies.get(seller["company_id"])
+    company = _get_company(str(seller.get("company_id") or ""))
+    status = str(seller.get("status") or "active")
+    if status != "active":
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                "message": (
+                    "Your seller account is not active yet. Complete the "
+                    "verification steps or wait for an administrator to approve you."
+                ),
+                "status": status,
+                "company_status": company.get("status") if company else None,
+            },
+        )
     if not company:
-        db = _db()
-        if db is not None:
-            try:
-                csnap = db.collection("partners").document(seller["company_id"]).get()
-                if csnap.exists:
-                    company = csnap.to_dict()
-                    if company:
-                        _registered_companies[seller["company_id"]] = company
-            except Exception:
-                pass
-    if not company:
-        company = INITIAL_COMPANIES[0]
+        raise fastapi.HTTPException(status_code=403, detail="Seller company not found.")
+    if not _company_is_verified(company):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                "message": "Your company is still pending verification.",
+                "status": status,
+                "company_status": company.get("status"),
+            },
+        )
 
     return {
         "success": True,
-        "seller": {
-            "id": seller["id"],
-            "company_id": seller["company_id"],
-            "full_name": seller["full_name"],
-            "email": seller["email"],
-            "role": seller["role"],
-            "phone": seller.get("phone", ""),
+        "seller": _seller_public(seller),
+        "company": _company_public(company),
+        "token": seller_auth.create_seller_token(seller),
+        "status": status,
+        "verification": {
+            "company_status": company.get("status"),
+            "email_verified_at": seller.get("email_verified_at"),
         },
-        "company": company,
-        "token": f"seller-token-{seller['id']}",
     }
+
 
 
 @sellers_router.get("/products")
 async def list_seller_products(
-    company_id: str = "bosch-home-appliances",
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
     q: Optional[str] = None,
     category: Optional[str] = None,
     status: Optional[str] = None,
 ) -> dict[str, Any]:
     """Return products belonging to the seller's company with live KPIs."""
+    company_id = _require_company(request, company_id)
     products = _load_company_products(company_id)
     orders = _load_company_orders(company_id)
 
@@ -1486,15 +2323,21 @@ async def list_seller_products(
 
 
 @sellers_router.get("/brands")
-async def list_compatibility_brands(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+async def list_compatibility_brands(
+    request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
     """Return user-created compatibility brands for this company."""
+    company_id = _require_company(request, company_id)
     return {"brands": _load_company_brands(company_id)}
 
 
 @sellers_router.post("/brands", status_code=201)
-async def create_compatibility_brand(req: BrandCreateRequest) -> dict[str, Any]:
+async def create_compatibility_brand(
+    req: BrandCreateRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Save a new compatibility brand for this company so it is selectable next time."""
-    brands = _load_company_brands(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    brands = _load_company_brands(company_id)
     clean_name = req.name.strip()
     if not clean_name:
         raise fastapi.HTTPException(status_code=422, detail="Brand name cannot be empty.")
@@ -1502,15 +2345,18 @@ async def create_compatibility_brand(req: BrandCreateRequest) -> dict[str, Any]:
     if existing:
         return {"success": True, "brand": existing, "brands": list(brands)}
     brands.append(clean_name)
-    _company_brands[req.company_id] = brands
-    _save_company_brands(req.company_id, brands)
+    _company_brands[company_id] = brands
+    _save_company_brands(company_id, brands)
     return {"success": True, "brand": clean_name, "brands": list(brands)}
 
 
 @sellers_router.post("/products/draft", status_code=201)
-async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, Any]:
+async def save_product_draft_step1(
+    req: ProductDraftStep1Request, request: fastapi.Request
+) -> dict[str, Any]:
     """Create or update a Step 1 & Step 2 product draft."""
-    products = _ensure_company_seed(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    products = _ensure_company_seed(company_id)
     defaults = _CLASSIFICATION_DEFAULTS[req.listing_kind]
     media_dicts = [m.model_dump() for m in req.media]
     primary = next((m for m in media_dicts if m.get("is_primary")), media_dicts[0] if media_dicts else None)
@@ -1525,8 +2371,8 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
             target["selected_brands"] = req.selected_brands
             for b in req.selected_brands:
                 b_clean = b.strip()
-                if b_clean and not any(x.lower() == b_clean.lower() for x in _company_brands[req.company_id]):
-                    _company_brands[req.company_id].append(b_clean)
+                if b_clean and not any(x.lower() == b_clean.lower() for x in _company_brands[company_id]):
+                    _company_brands[company_id].append(b_clean)
         if req.device_category is not None:
             target["device_category"] = req.device_category
         if req.model_series is not None:
@@ -1622,7 +2468,7 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
     draft_id = f"draft-{uuid.uuid4().hex[:6]}"
     draft: dict[str, Any] = {
         "id": draft_id,
-        "company_id": req.company_id,
+        "company_id": company_id,
         "badge": defaults["badge"],
         "badge_style": defaults["badge_style"],
         "sku": f"DRAFT-{draft_id.split('-')[1].upper()}",
@@ -1663,16 +2509,21 @@ async def save_product_draft_step1(req: ProductDraftStep1Request) -> dict[str, A
 
 
 @sellers_router.post("/products/publish", status_code=201)
-async def publish_product_from_wizard(req: ProductDraftStep1Request) -> dict[str, Any]:
+async def publish_product_from_wizard(
+    req: ProductDraftStep1Request, request: fastapi.Request
+) -> dict[str, Any]:
     """Validate and publish a product from the 3-step Add Product wizard."""
     req.publish = True
     req.step_completed = 3
-    return await save_product_draft_step1(req)
+    return await save_product_draft_step1(req, request)
 
 
 @sellers_router.get("/products/{product_id}")
-async def get_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+async def get_seller_product(
+    product_id: str, request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
     """Fetch a single product or draft by ID."""
+    company_id = _require_company(request, company_id)
     products = _load_company_products(company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
@@ -1681,14 +2532,17 @@ async def get_seller_product(product_id: str, company_id: str = "bosch-home-appl
 
 
 @sellers_router.post("/products", status_code=201)
-async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
+async def create_seller_product(
+    req: ProductCreateRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Create a new product in the seller company's catalog."""
-    products = _ensure_company_seed(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    products = _ensure_company_seed(company_id)
     new_id = f"p-{uuid.uuid4().hex[:6]}"
     status = _compute_status(req.stock)
     product = {
         "id": new_id,
-        "company_id": req.company_id,
+        "company_id": company_id,
         "badge": req.badge,
         "badge_style": "primary" if req.badge == "Full Device" else "secondary",
         "sku": req.sku.strip(),
@@ -1715,9 +2569,12 @@ async def create_seller_product(req: ProductCreateRequest) -> dict[str, Any]:
 
 
 @sellers_router.patch("/products/{product_id}")
-async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> dict[str, Any]:
+async def update_seller_product(
+    product_id: str, req: ProductUpdateRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Update a product's details, stock, price, or active/paused status."""
-    products = _load_company_products(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    products = _load_company_products(company_id)
     target = next((p for p in products if p["id"] == product_id), None)
     if not target:
         raise fastapi.HTTPException(status_code=404, detail="Product not found.")
@@ -1741,8 +2598,11 @@ async def update_seller_product(product_id: str, req: ProductUpdateRequest) -> d
 
 
 @sellers_router.delete("/products/{product_id}")
-async def delete_seller_product(product_id: str, company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+async def delete_seller_product(
+    product_id: str, request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
     """Remove a product from the company's catalog."""
+    company_id = _require_company(request, company_id)
     products = _ensure_company_seed(company_id)
     idx = next((i for i, p in enumerate(products) if p["id"] == product_id), None)
     if idx is None:
@@ -1753,21 +2613,27 @@ async def delete_seller_product(product_id: str, company_id: str = "bosch-home-a
 
 
 @sellers_router.post("/products/batch-delete")
-async def batch_delete_products(req: BatchProductIdsRequest) -> dict[str, Any]:
+async def batch_delete_products(
+    req: BatchProductIdsRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Delete multiple selected products."""
-    products = _ensure_company_seed(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    products = _ensure_company_seed(company_id)
     ids_set = set(req.product_ids)
     before = len(products)
-    _company_products[req.company_id] = [p for p in products if p["id"] not in ids_set]
+    _company_products[company_id] = [p for p in products if p["id"] not in ids_set]
     for pid in ids_set:
         _delete_product_doc(pid)
-    return {"success": True, "deleted_count": before - len(_company_products[req.company_id])}
+    return {"success": True, "deleted_count": before - len(_company_products[company_id])}
 
 
 @sellers_router.post("/products/batch-status")
-async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
+async def batch_update_status(
+    req: BatchProductIdsRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Update status (e.g. Pause All / Activate All) for selected products."""
-    products = _load_company_products(req.company_id)
+    company_id = _require_company(request, req.company_id)
+    products = _load_company_products(company_id)
     ids_set = set(req.product_ids)
     new_status = req.status or "Paused"
     updated = 0
@@ -1780,18 +2646,23 @@ async def batch_update_status(req: BatchProductIdsRequest) -> dict[str, Any]:
 
 
 @sellers_router.get("/orders")
-async def list_seller_orders(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+async def list_seller_orders(
+    request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
     """Return repair orders matched to the seller's company."""
+    company_id = _require_company(request, company_id)
     return {"orders": _load_company_orders(company_id)}
 
 
 @sellers_router.patch("/orders/{order_id}")
 async def update_seller_order(
     order_id: str,
-    company_id: str = "bosch-home-appliances",
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
     req: Optional[SellerOrderStatusRequest] = None,
 ) -> dict[str, Any]:
     """Update an order status (defaults to Dispatched) and record the telemetry it implies."""
+    company_id = _require_company(request, company_id)
     orders = _load_company_orders(company_id)
     order = next((o for o in orders if o["id"] == order_id), None)
     if not order:
@@ -1814,10 +2685,12 @@ async def update_seller_order(
 
 @sellers_router.get("/analytics")
 async def seller_analytics(
-    company_id: str = "bosch-home-appliances",
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
     range: str = "30d",
 ) -> dict[str, Any]:
     """Store analytics computed from the seller's real orders and marketplace telemetry."""
+    company_id = _require_company(request, company_id)
     return _analytics_payload(company_id, range)
 
 
@@ -1844,8 +2717,11 @@ async def record_seller_telemetry(req: SellerTelemetryEventRequest) -> dict[str,
 
 
 @sellers_router.get("/reviews")
-async def list_seller_reviews(company_id: str = "bosch-home-appliances") -> dict[str, Any]:
+async def list_seller_reviews(
+    request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
     """Return verified buyer reviews and computed store rating for a company."""
+    company_id = _require_company(request, company_id)
     products = _load_company_products(company_id)
     reviews = _load_company_reviews(company_id, products)
     avg_rating, count = _compute_company_rating(company_id, products)

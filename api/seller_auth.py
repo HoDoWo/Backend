@@ -1,4 +1,4 @@
-"""Seller identity primitives: passwords, sessions, email and company checks.
+﻿"""Seller identity primitives: passwords, sessions, email and company checks.
 
 The seller portal is separate from the buyer identity provider.  This module
 keeps the pieces that do not need Firestore in one place so the endpoints can
@@ -33,7 +33,7 @@ import logging_config
 logger = logging_config.get_logger(__name__)
 
 PBKDF2_ITERATIONS = 260_000
-_PASSWORD_PREFIX = "pbkdf2_sha256"
+_PBKDF2_SCHEME = "pbkdf2_sha256"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -176,13 +176,13 @@ def hash_password(password: str) -> str:
     digest = hashlib.pbkdf2_hmac(
         "sha256", (password or "").encode("utf-8"), salt, PBKDF2_ITERATIONS
     )
-    return f"{_PASSWORD_PREFIX}${PBKDF2_ITERATIONS}${_b64encode(salt)}${_b64encode(digest)}"
+    return f"{_PBKDF2_SCHEME}${PBKDF2_ITERATIONS}${_b64encode(salt)}${_b64encode(digest)}"
 
 
 def password_needs_rehash(stored: str | None) -> bool:
     if not stored:
         return True
-    if not stored.startswith(f"{_PASSWORD_PREFIX}$"):
+    if not stored.startswith(f"{_PBKDF2_SCHEME}$"):
         return True
     try:
         _, iterations, _, _ = stored.split("$", 3)
@@ -195,7 +195,7 @@ def verify_password(password: str, stored: str | None) -> bool:
     """Verify a password, accepting legacy plaintext records for migration."""
     if not stored:
         return False
-    if not stored.startswith(f"{_PASSWORD_PREFIX}$"):
+    if not stored.startswith(f"{_PBKDF2_SCHEME}$"):
         # Old records stored the password as-is.  Compare in constant time and
         # let the caller replace it with a hash after a successful login.
         return hmac.compare_digest((password or "").encode("utf-8"), stored.encode("utf-8"))

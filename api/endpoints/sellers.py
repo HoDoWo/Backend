@@ -663,6 +663,11 @@ class SellerInviteRequest(BaseModel):
     role: str = Field(default="Parts Specialist", max_length=120)
 
 
+class SellerResumeRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str
+
+
 class ProductMediaItem(BaseModel):
     id: str = Field(..., min_length=1, max_length=80)
     url: str = Field(..., min_length=1)
@@ -1947,6 +1952,65 @@ async def verify_seller_registration(
     return {
         "success": True,
         "status": seller_status,
+        "seller": _seller_public(seller),
+        "company": _company_public(company) if company else None,
+        "verification": verification,
+    }
+
+
+@sellers_router.post("/register/resume")
+async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]:
+    """Return the pending verification state for a seller who lost the page.
+
+    The password proves ownership of the pending account; the DNS token is a
+    capability the registrant already received during verification.
+    """
+    email = seller_auth.normalize_email(req.email)
+    seller = _find_seller_by_email(email)
+    stored = (seller.get("password_hash") or seller.get("password")) if seller else None
+    if not seller or not seller_auth.verify_password(req.password, stored):
+        raise fastapi.HTTPException(
+            status_code=401, detail="Invalid business email or password."
+        )
+
+    status = str(seller.get("status") or "active")
+    company = _get_company(str(seller.get("company_id") or ""))
+    verification: dict[str, Any] = {
+        "status": status,
+        "company_status": company.get("status") if company else None,
+    }
+    if status == "pending_domain" and company:
+        info = company.get("domain_verification") or {}
+        if info and not info.get("verified"):
+            verification.update(
+                {
+                    "company_id": company.get("id"),
+                    "domain": info.get("domain"),
+                    "record_name": info.get("record_name"),
+                    "record_value": info.get("record_value"),
+                    "token": info.get("token"),
+                    "message": (
+                        "Add the DNS TXT record below, then check verification. "
+                        "Your account activates automatically once the domain is confirmed."
+                    ),
+                }
+            )
+    elif status == "pending_admin_approval":
+        verification["message"] = (
+            "Your email is verified. An existing administrator of the company "
+            "must approve your access before you can sign in."
+        )
+    elif status == "pending_review":
+        verification["message"] = (
+            "Your email is verified, but the company needs a manual review "
+            "before your account is activated."
+        )
+    else:
+        verification["message"] = "This seller account is not active."
+
+    return {
+        "success": True,
+        "status": status,
         "seller": _seller_public(seller),
         "company": _company_public(company) if company else None,
         "verification": verification,

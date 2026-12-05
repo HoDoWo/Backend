@@ -289,6 +289,32 @@ def test_password_hashes_are_salted_and_legacy_plaintext_still_logs_in():
     assert "password" not in stored
 
 
+def test_pending_seller_can_resume_domain_verification(monkeypatch):
+    async def fake_vat(_vat_id: str) -> dict:
+        return {"supported": True, "valid": True, "country": "DE"}
+
+    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    started = start("founder@resume-parts.com", company_name="Resume Parts")
+    response = verify(started)
+    assert response.status_code == 201, response.text
+
+    resumed = client.post(
+        "/api/sellers/register/resume",
+        json={"email": "founder@resume-parts.com", "password": "S3curePassword!"},
+    )
+    assert resumed.status_code == 200, resumed.text
+    body = resumed.json()
+    assert body["status"] == "pending_domain"
+    assert body["verification"]["token"] == response.json()["verification"]["token"]
+    assert body["verification"]["record_name"].startswith("_hodowo-challenge.")
+
+    wrong = client.post(
+        "/api/sellers/register/resume",
+        json={"email": "founder@resume-parts.com", "password": "wrong-password"},
+    )
+    assert wrong.status_code == 401
+
+
 def test_admin_invitation_activates_on_registration():
     headers = admin_headers()
     invited = client.post(

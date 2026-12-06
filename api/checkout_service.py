@@ -19,6 +19,7 @@ import uuid
 from collections import defaultdict
 from typing import Any
 
+import carrier_gateway
 import config
 import logging_config
 import marketplace_store
@@ -231,14 +232,22 @@ def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], curre
     return orders
 
 
-def _mark_paid(orders: list[dict[str, Any]], paid_at: int) -> None:
+def _mark_paid(orders: list[dict[str, Any]], paid_at: int, *,
+               book_carriers: bool = True, allow_live: bool = True) -> None:
     store = get_store()
     for order in orders:
         if order.get("status") == "paid":
             continue
+        shipment = order.get("shipment")
+        if shipment and book_carriers:
+            # Sandbox: book the carrier test label now. Live: only a Stripe
+            # confirmed order reaches here with allow_live=True.
+            order["shipment"] = carrier_gateway.book_for_order(order, allow_live=allow_live)
         # One atomic write: the order is never paid without its side effects.
         store.fulfil_order(order, paid_at)
         order.update(status="paid", paid_at=paid_at)
+        if order.get("shipment") is not shipment:
+            store.update_order(order["order_id"], {"shipment": order["shipment"]})
 
 
 # Payment method chosen in the app -> PaymentIntent allowed_payment_method_types.
@@ -339,8 +348,10 @@ def checkout(uid: str, selected_ids: list[str] | None = None, choices: dict[str,
     }
 
     if not settings.enabled:
-        # No Stripe keys (local dev, CI): record the purchase as simulated.
-        _mark_paid(orders, now_ms())
+        # No Stripe keys (local dev, CI): record the purchase as simulated. In
+        # sandbox mode this still books a test label; in live mode it never does.
+        carrier_mode = config.get_carrier_settings().mode
+        _mark_paid(orders, now_ms(), book_carriers=carrier_mode == "sandbox", allow_live=False)
         logger.info("Simulated checkout %s for %d order(s)", checkout_id, len(orders))
         return response
 

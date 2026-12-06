@@ -39,6 +39,8 @@ PICKUP_POINT = "pickup_point"
 LOCKER = "locker"
 
 CARRIERS: dict[str, dict[str, Any]] = {
+    # Fictional carriers, used in "mock" mode and whenever a real carrier has no
+    # credentials configured. Nothing is booked and the tracking is simulated.
     "hodo_home": {
         "name": "HoDo Home (TEST)",
         "service": HOME,
@@ -61,8 +63,53 @@ CARRIERS: dict[str, dict[str, Any]] = {
         "days": (2, 3),
         "colour": (230, 81, 0),
     },
+    # Real carriers, exposed in "sandbox"/"live" mode. The prices are HoDoWo's
+    # negotiated test rates; the carrier API still returns the real label and
+    # tracking number when credentials are present (see carrier_gateway.py).
+    "correos_home": {
+        "name": "Correos Home",
+        "service": HOME,
+        "prices": {SMALL: 429, MEDIUM: 579, LARGE: 859},
+        "days": (2, 4),
+        "colour": (255, 205, 0),
+    },
+    "gls_home": {
+        "name": "GLS Home",
+        "service": HOME,
+        "prices": {SMALL: 459, MEDIUM: 619, LARGE: 919},
+        "days": (2, 4),
+        "colour": (0, 51, 153),
+    },
+    "seur_home": {
+        "name": "SEUR Home",
+        "service": HOME,
+        "prices": {SMALL: 439, MEDIUM: 589, LARGE: 879},
+        "days": (2, 4),
+        "colour": (227, 6, 19),
+    },
 }
 METHOD_PREFIX = "ship:"
+# Which catalogue is offered for the configured mode.
+MOCK_CARRIER_IDS = ("hodo_home", "hodo_point", "hodo_locker")
+REAL_CARRIER_IDS = ("correos_home", "gls_home", "seur_home")
+
+
+def carrier_mode() -> str:
+    """The configured carrier mode (``mock``, ``sandbox`` or ``live``)."""
+    try:
+        import config
+
+        return config.get_carrier_settings().mode
+    except Exception:  # noqa: BLE001 - shipping must keep working without config
+        return "mock"
+
+
+def active_carrier_ids() -> tuple[str, ...]:
+    return MOCK_CARRIER_IDS if carrier_mode() == "mock" else REAL_CARRIER_IDS
+
+
+def active_carriers() -> dict[str, dict[str, Any]]:
+    return {carrier_id: CARRIERS[carrier_id] for carrier_id in active_carrier_ids()}
 
 # ---------- Tracking ----------
 
@@ -72,6 +119,7 @@ IN_TRANSIT = "in_transit"
 OUT_FOR_DELIVERY = "out_for_delivery"
 READY_FOR_PICKUP = "ready_for_pickup"
 DELIVERED = "delivered"
+CANCELLED = "cancelled"
 DEFAULT_STEP_SECONDS = 120
 
 _ZIP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{1,9}$")
@@ -126,7 +174,7 @@ def carrier_of(method: str) -> str:
 def options(size: str) -> list[dict[str, Any]]:
     """The carrier services for a parcel of [size], without the delivery window."""
     result = []
-    for carrier_id, carrier in CARRIERS.items():
+    for carrier_id, carrier in active_carriers().items():
         price = carrier["prices"].get(size)
         if price is None:
             continue
@@ -203,7 +251,13 @@ def tracking_number(carrier_id: str, order_id: str) -> str:
         return f"HDH{digits[:10]}TS"
     if carrier_id == "hodo_point":
         return f"HDP-{digits[:4]}-{digits[4:8]}-{digits[8:10]}"
-    return f"HDL{digits[:12]}"
+    if carrier_id == "hodo_locker":
+        return f"HDL{digits[:12]}"
+    if carrier_id.startswith("correos"):
+        return f"CP{digits[:11]}ES"
+    if carrier_id.startswith("gls"):
+        return f"GLS{digits[:12]}"
+    return f"SEUR{digits[:12]}"
 
 
 def new_shipment(order_id: str, method: str, size: str, recipient: dict[str, Any],
@@ -225,9 +279,16 @@ def new_shipment(order_id: str, method: str, size: str, recipient: dict[str, Any
 
 
 def tracking_events(shipment: dict[str, Any], paid_at: int | None, now: int) -> list[dict[str, Any]]:
-    """The steps reached so far, oldest first. Nothing before the order is paid."""
+    """The steps reached so far, oldest first. Nothing before the order is paid.
+
+    A real carrier shipment stores the events returned by its API in
+    ``tracking_events`` (see carrier_gateway.py); those win over the simulation.
+    """
     if not paid_at:
         return []
+    stored = shipment.get("tracking_events")
+    if isinstance(stored, list):
+        return [dict(event) for event in stored if event.get("at")]
     events = [{"code": LABEL_CREATED, "at": paid_at}]
     shipped_at = shipment.get("shipped_at")
     if not shipped_at:
@@ -262,7 +323,11 @@ def public_shipment(shipment: dict[str, Any] | None, paid_at: int | None, now: i
         "point": shipment.get("point"),
         "recipient": recipient,
         "can_ship": bool(paid_at) and not shipment.get("shipped_at"),
-        "test": True,
+        "test": shipment.get("test", True),
+        "mode": shipment.get("mode", "mock"),
+        "provider": shipment.get("provider"),
+        "tracking_url": shipment.get("tracking_url"),
+        "label_url": shipment.get("label_url"),
     }
 
 

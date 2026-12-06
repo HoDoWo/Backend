@@ -1,0 +1,203 @@
+"""Orders & fulfilment API: real KPI aggregates, labels and tracking data."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from fastapi.testclient import TestClient
+
+import seller_auth
+import seller_telemetry
+from endpoints import sellers
+from index import app
+
+COMPANY = "bosch-home-appliances"
+client = TestClient(app)
+_AUTH: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def seller_auth_headers():
+    seller = sellers._registered_sellers["marcus.vance@bsh-distribution.de"]
+    _AUTH.clear()
+    _AUTH["Authorization"] = f"Bearer {seller_auth.create_seller_token(seller)}"
+    yield
+    _AUTH.clear()
+
+
+@pytest.fixture(autouse=True)
+def isolated_store(monkeypatch):
+    monkeypatch.setattr(sellers, "_db", lambda: None)
+    monkeypatch.setattr(seller_telemetry, "_db", lambda: None)
+    seller_telemetry.reset()
+    sellers._company_products.clear()
+    sellers._company_orders.clear()
+    sellers._company_brands.clear()
+    yield
+    seller_telemetry.reset()
+    sellers._company_products.clear()
+    sellers._company_orders.clear()
+    sellers._company_brands.clear()
+
+
+def seed_orders() -> None:
+    today = dt.datetime.now().replace(second=0, microsecond=0)
+    yesterday = today - dt.timedelta(days=1)
+    sellers._company_orders[COMPANY] = [
+        {
+            "id": "o-pending",
+            "customer": "Munich Field Tech",
+            "part_needed": "Drain pump",
+            "sku": "BSH-1",
+            "total": 38.5,
+            "status": "Pending Dispatch",
+            "fulfillment_channel": "hodowo_direct",
+            "destination": "Munich, DE",
+            "created_at": today.isoformat(timespec="seconds"),
+        },
+        {
+            "id": "o-shipped",
+            "customer": "Augsburg Hub",
+            "part_needed": "Inlet valve",
+            "sku": "BSH-2",
+            "total": 19.0,
+            "status": "Shipped",
+            "fulfillment_channel": "self_ship",
+            "carrier": "SEUR",
+            "tracking_number": "SEUR-123",
+            "created_at": yesterday.isoformat(timespec="seconds"),
+        },
+        {
+            "id": "o-delivered",
+            "customer": "Nuremberg Partner",
+            "part_needed": "Door gasket",
+            "sku": "BSH-3",
+            "total": 42.0,
+            "status": "Delivered",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "GLS",
+            "tracking_number": "GLS-456",
+            "created_at": (today - dt.timedelta(days=2)).isoformat(timespec="seconds"),
+        },
+        {
+            "id": "o-returned",
+            "customer": "Ulm Collective",
+            "part_needed": "Inlet valve",
+            "sku": "BSH-2",
+            "total": 19.0,
+            "status": "Returned",
+            "fulfillment_channel": "self_ship",
+            "carrier": "Correos",
+            "tracking_number": "COR-789",
+            "return_reason": "Wrong series",
+            "created_at": (today - dt.timedelta(days=3)).isoformat(timespec="seconds"),
+        },
+    ]
+
+
+def test_orders_summary_is_computed_from_real_orders():
+    seed_orders()
+
+    response = client.get(
+        "/api/sellers/orders", params={"company_id": COMPANY}, headers=_AUTH
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert [order["id"] for order in body["orders"]] == [
+        "o-pending",
+        "o-shipped",
+        "o-delivered",
+        "o-returned",
+    ]
+    summary = body["summary"]
+    assert summary["total"] == 4
+    assert summary["counts"] == {
+        "all": 4,
+        "pending": 1,
+        "shipped": 1,
+        "delivered": 1,
+        "returned": 1,
+    }
+    assert summary["values"]["all"] == 118.5
+    assert summary["pending_value"] == 38.5
+    assert summary["return_rate"] == 25.0
+    assert summary["fulfillment"] == {"hodowo_direct": 2, "self_ship": 2}
+
+    shipped = next(order for order in body["orders"] if order["id"] == "o-shipped")
+    assert shipped["status_key"] == "shipped"
+    assert shipped["status_label"] == "Shipped"
+    assert shipped["fulfillment_label"] == "Self-Ship"
+    assert shipped["carrier"] == "SEUR"
+    assert "SEUR-123" in shipped["tracking_url"]
+
+
+def test_patch_order_accepts_status_carrier_and_tracking():
+    seed_orders()
+
+    response = client.patch(
+        "/api/sellers/orders/o-pending",
+        params={"company_id": COMPANY},
+        json={
+            "status": "Shipped",
+            "carrier": "DHL",
+            "tracking_number": "DHL-999",
+            "expected_delivery": "Tomorrow, 12:00",
+        },
+        headers=_AUTH,
+    )
+    assert response.status_code == 200, response.text
+    order = response.json()["order"]
+    assert order["status"] == "Shipped"
+    assert order["status_key"] == "shipped"
+    assert order["carrier"] == "DHL"
+    assert order["tracking_number"] == "DHL-999"
+    assert order["expected_delivery"] == "Tomorrow, 12:00"
+    assert order["shipped_at"]
+
+    stored = client.get(
+        "/api/sellers/orders/o-pending",
+        params={"company_id": COMPANY},
+        headers=_AUTH,
+    ).json()["order"]
+    assert stored["carrier"] == "DHL"
+    assert stored["tracking_url"]
+
+
+def test_order_detail_is_company_scoped_and_normalised():
+    seed_orders()
+
+    missing = client.get(
+        "/api/sellers/orders/o-missing",
+        params={"company_id": COMPANY},
+        headers=_AUTH,
+    )
+    assert missing.status_code == 404
+
+    detail = client.get(
+        "/api/sellers/orders/o-returned",
+        params={"company_id": COMPANY},
+        headers=_AUTH,
+    )
+    assert detail.status_code == 200, detail.text
+    order = detail.json()["order"]
+    assert order["status_key"] == "returned"
+    assert order["return_reason"] == "Wrong series"
+    assert order["carrier"] == "Correos"
+
+
+def test_orders_require_an_active_seller_session():
+    seed_orders()
+
+    list_without_auth = client.get(
+        "/api/sellers/orders", params={"company_id": COMPANY}
+    )
+    assert list_without_auth.status_code == 401
+
+    patch_without_auth = client.patch(
+        "/api/sellers/orders/o-pending",
+        params={"company_id": COMPANY},
+        json={"status": "Shipped"},
+    )
+    assert patch_without_auth.status_code == 401

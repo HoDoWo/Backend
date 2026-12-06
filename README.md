@@ -67,7 +67,9 @@ keys: the repository is public.
 | `AI_LIMIT_LOAD_WINDOW_SECONDS` | no | How long a user counts as "active" for the dynamic limit; defaults to `60` |
 | `FORUM_RATE_LIMIT` | no | Limit for forum posts, edits, votes and reports, per user; defaults to `10/minute` |
 | `MESSAGES_RATE_LIMIT` | no | Limit for messages and offers between buyers and sellers, per user; defaults to `30/minute` |
-| `HODOWO_ENV` | no | `dev` (default) or `prod` (JSON logs) |
+| `HODOWO_ENV` | no | `dev` (default) or `prod` (JSON logs). Set `prod` on real deployments so OTPs are never returned in API responses |
+| `RESEND_API_KEY` / `RESEND_FROM` | no | Resend transactional email for seller OTPs and invitations; preferred over SMTP |
+| `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |

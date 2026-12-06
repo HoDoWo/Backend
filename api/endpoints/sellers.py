@@ -974,6 +974,10 @@ class SellerRegisterVerifyRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=10)
 
 
+class SellerResendCodeRequest(BaseModel):
+    registration_id: str = Field(..., min_length=8, max_length=200)
+
+
 class DomainCheckRequest(BaseModel):
     domain: str = Field(..., min_length=3, max_length=253)
     token: str = Field(..., min_length=8, max_length=200)
@@ -2436,18 +2440,16 @@ async def start_seller_registration(
         "company_name": company.get("legal_name") if company else req.company_name.strip(),
         "verification_path": verification_path,
         "requires_email_verification": True,
+        "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
         "message": "Enter the verification code sent to your work email.",
     }
-    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
-        "dev",
-        "development",
-        "local",
-        "test",
-    }:
-        # Local development has no SMTP provider. Never expose this in prod.
+    if not sent and seller_auth.is_development_environment():
+        # Local development and previews have no mail provider. Never expose
+        # the OTP in production.
         response["dev_code"] = code
         response["message"] = (
-            "SMTP is not configured locally; use the development code shown below."
+            "Email delivery is not configured; use the development code shown below."
         )
     return response
 
@@ -2617,6 +2619,52 @@ async def verify_seller_registration(
         "company": _company_public(company) if company else None,
         "verification": verification,
     }
+
+
+@sellers_router.post("/register/resend")
+async def resend_seller_verification(
+    req: SellerResendCodeRequest, request: fastapi.Request
+) -> dict[str, Any]:
+    """Rotate the OTP of an in-flight registration and email it again."""
+    challenge = _get_challenge(req.registration_id)
+    if not challenge:
+        raise fastapi.HTTPException(
+            status_code=404, detail="Registration challenge not found or already used."
+        )
+    if float(challenge.get("expires_at", 0)) < time.time():
+        _delete_challenge(req.registration_id)
+        raise fastapi.HTTPException(
+            status_code=410, detail="The verification code expired. Please start again."
+        )
+
+    email = str(challenge.get("email") or "")
+    client_ip = request.client.host if request.client else "unknown"
+    _rate_limit_registration(client_ip, email)
+
+    code = seller_auth.generate_otp()
+    challenge["code_hash"] = seller_auth.hash_otp(req.registration_id, code)
+    challenge["expires_at"] = time.time() + _REGISTRATION_CHALLENGE_TTL_SECONDS
+    challenge["resent_at"] = time.time()
+    _save_challenge(req.registration_id, challenge)
+
+    payload = challenge.get("payload") or {}
+    sent = seller_auth.send_verification_email(
+        email, code, str(payload.get("company_name") or "")
+    )
+    response: dict[str, Any] = {
+        "success": True,
+        "registration_id": req.registration_id,
+        "email": email,
+        "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
+        "message": "A new verification code was sent to your work email.",
+    }
+    if not sent and seller_auth.is_development_environment():
+        response["dev_code"] = code
+        response["message"] = (
+            "Email delivery is not configured; use the development code shown below."
+        )
+    return response
 
 
 @sellers_router.post("/register/resume")
@@ -2848,15 +2896,11 @@ async def invite_seller(
         "success": True,
         "invitation": invitation,
         "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
     }
-    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
-        "dev",
-        "development",
-        "local",
-        "test",
-    }:
+    if not sent and seller_auth.is_development_environment():
         response["message"] = (
-            "SMTP is not configured locally; the invitation is recorded and "
+            "Email delivery is not configured; the invitation is recorded and "
             "the colleague can register with this email."
         )
     return response

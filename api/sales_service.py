@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
+import carrier_gateway
 import checkout_service
 import shipping
 import shipping_label
@@ -38,8 +40,14 @@ def mark_shipped(uid: str, order_id: str) -> dict[str, Any]:
         raise checkout_service.CheckoutError(409, "this sale is not shipped with a carrier")
     if not shipment.get("shipped_at"):
         shipment = {**shipment, "shipped_at": checkout_service.now_ms()}
-        checkout_service.get_store().update_order(order_id, {"shipment": shipment})
         order["shipment"] = shipment
+        # A real carrier may already have a scan: pull it once, now that the
+        # parcel is on its way (a failure is non-fatal and keeps the mock view).
+        carrier_gateway.refresh_tracking(order)
+        checkout_service.get_store().update_order(
+            order_id, {"shipment": order["shipment"]}
+        )
+        shipment = order["shipment"]
     return checkout_service.public_order(order, for_seller=True)
 
 
@@ -54,11 +62,26 @@ def mark_handed_over(uid: str, order_id: str) -> dict[str, Any]:
     return checkout_service.public_order(order, for_seller=True)
 
 
-def label(uid: str, order_id: str, file_format: str) -> bytes:
+def label(uid: str, order_id: str, file_format: str) -> tuple[bytes, str]:
+    """The carrier label and its media type.
+
+    A sandbox/live booking returns the PDF from Correos, GLS or SEUR; the mock
+    carriers keep the generated PNG/PDF test label.
+    """
     order = _own_sale(uid, order_id)
-    if not order.get("shipment"):
+    shipment = order.get("shipment")
+    if not shipment:
         raise checkout_service.CheckoutError(409, "this sale is not shipped with a carrier")
-    return shipping_label.pdf(order) if file_format == "pdf" else shipping_label.png(order)
+    external = shipment.get("label") or {}
+    if external.get("base64"):
+        try:
+            content = base64.b64decode(external["base64"])
+        except (ValueError, TypeError) as exc:
+            raise checkout_service.CheckoutError(502, "the carrier label is unreadable") from exc
+        return content, str(external.get("content_type") or "application/pdf")
+    if file_format == "pdf":
+        return shipping_label.pdf(order), "application/pdf"
+    return shipping_label.png(order), "image/png"
 
 
 def pickup_points(carrier: str, zip_code: str) -> list[dict[str, Any]]:

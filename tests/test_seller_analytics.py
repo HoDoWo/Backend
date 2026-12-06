@@ -8,11 +8,23 @@ import pytest
 from fastapi.testclient import TestClient
 
 import seller_telemetry
+import seller_auth
 from endpoints import sellers
 from index import app
 
 COMPANY = "bosch-home-appliances"
 client = TestClient(app)
+_AUTH: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def seller_auth_headers():
+    """Sign in as the seeded Bosch administrator for private seller endpoints."""
+    seller = sellers._registered_sellers["marcus.vance@bsh-distribution.de"]
+    _AUTH.clear()
+    _AUTH["Authorization"] = f"Bearer {seller_auth.create_seller_token(seller)}"
+    yield
+    _AUTH.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -80,14 +92,18 @@ def seed_orders(*, days_ago: int = 0) -> None:
 
 def analytics(range_key: str = "30d") -> dict:
     response = client.get(
-        "/api/sellers/analytics", params={"company_id": COMPANY, "range": range_key}
+        "/api/sellers/analytics",
+        params={"company_id": COMPANY, "range": range_key},
+        headers=_AUTH,
     )
     assert response.status_code == 200, response.text
     return response.json()
 
 
 def post_event(**fields) -> None:
-    response = client.post("/api/sellers/telemetry", json={"company_id": COMPANY, **fields})
+    response = client.post(
+        "/api/sellers/telemetry", json={"company_id": COMPANY, **fields}, headers=_AUTH
+    )
     assert response.status_code == 201, response.text
 
 
@@ -156,6 +172,7 @@ def test_order_status_change_records_return_and_warranty_events():
         "/api/sellers/orders/o1",
         params={"company_id": COMPANY},
         json={"status": "Returned"},
+        headers=_AUTH,
     )
     assert response.status_code == 200, response.text
     assert response.json()["order"]["status"] == "Returned"
@@ -169,6 +186,7 @@ def test_order_status_change_records_return_and_warranty_events():
         "/api/sellers/orders/o2",
         params={"company_id": COMPANY},
         json={"status": "Warranty Escalation"},
+        headers=_AUTH,
     )
     assert response.status_code == 200, response.text
 
@@ -190,6 +208,8 @@ def test_dispatch_endpoint_keeps_working_without_a_body():
     seed_catalog()
     seed_orders()
 
-    response = client.patch("/api/sellers/orders/o1", params={"company_id": COMPANY})
+    response = client.patch(
+        "/api/sellers/orders/o1", params={"company_id": COMPANY}, headers=_AUTH
+    )
     assert response.status_code == 200, response.text
     assert response.json()["order"]["status"] == "Dispatched"

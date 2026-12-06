@@ -2644,6 +2644,7 @@ async def resend_seller_verification(
     code = seller_auth.generate_otp()
     challenge["code_hash"] = seller_auth.hash_otp(req.registration_id, code)
     challenge["expires_at"] = time.time() + _REGISTRATION_CHALLENGE_TTL_SECONDS
+    challenge["attempts"] = 0
     challenge["resent_at"] = time.time()
     _save_challenge(req.registration_id, challenge)
 

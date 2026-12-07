@@ -77,6 +77,24 @@ keys: the repository is public.
 
 Missing or invalid values fail fast with a clear message from `api/config.py`.
 
+### Seller verification email without a domain
+
+The seller signup sends a 6-digit code. You do not need to own a domain:
+
+- **Gmail SMTP (real delivery, easiest):** enable 2-Step Verification, create an
+  app password, then set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`,
+  `SMTP_USERNAME=you@gmail.com`, `SMTP_PASSWORD=<app password>` and
+  `SMTP_FROM=you@gmail.com`.
+- **Mailtrap (sandbox inbox, no real delivery):** point `SMTP_HOST`,
+  `SMTP_PORT`, `SMTP_USERNAME` and `SMTP_PASSWORD` at your Mailtrap inbox; codes
+  appear in the Mailtrap dashboard.
+- **Resend without a domain:** set `RESEND_API_KEY` and keep
+  `RESEND_FROM=onboarding@resend.dev`. Resend only delivers to the email address
+  that owns the Resend account in this mode.
+- **No transport at all:** in local development and Vercel previews the API
+  returns the code as `dev_code` and the signup screen displays it. Production
+  (`HODOWO_ENV=prod`) never returns it, so configure one of the options above.
+
 ## Endpoints
 
 | Method | Path | Auth | Description |

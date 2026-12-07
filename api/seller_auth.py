@@ -333,9 +333,7 @@ def _send_with_resend(to_email: str, subject: str, text: str) -> bool:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     if not api_key:
         return False
-    sender = os.getenv(
-        "RESEND_FROM", os.getenv("SMTP_FROM", "no-reply@hodowo.com")
-    ).strip()
+    sender = os.getenv("RESEND_FROM", "onboarding@resend.dev").strip()
     try:
         response = httpx.post(
             "https://api.resend.com/emails",

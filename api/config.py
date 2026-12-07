@@ -244,6 +244,140 @@ def get_stripe_settings() -> StripeSettings:
     return StripeSettings(secret_key=secret_key, webhook_secret=webhook_secret, currency=currency)
 
 
+# --- Carrier integrations (Correos, GLS, SEUR) ----------------------------
+#
+# "mock" keeps the fictional HoDoWo carriers: no network, deterministic
+# tracking, ideal for demos and CI. "sandbox" uses each carrier's test API when
+# its credentials are configured and falls back to the mock otherwise. "live"
+# never falls back silently: it is only used with real credentials and a real
+# payment.
+DEFAULT_CARRIER_MODE = "mock"
+DEFAULT_CARRIER_TIMEOUT_SECONDS = 15.0
+_VALID_CARRIER_MODES = {"mock", "sandbox", "live"}
+# Public documentation:
+#   GLS ShipIT REST: https://shipit.gls-group.eu/documentation/
+#   SEUR Atlas:      https://servicios.apipre.seur.io (test), https://servicios.api.seur.io (prod)
+#   Correos:         https://developers.correos.es (preproduction labeler endpoint below)
+DEFAULT_SEUR_SANDBOX_BASE_URL = "https://servicios.apipre.seur.io"
+DEFAULT_SEUR_LIVE_BASE_URL = "https://servicios.api.seur.io"
+DEFAULT_CORREOS_SANDBOX_BASE_URL = "https://preregistroenviospre.correos.es/preregistroenvios"
+DEFAULT_CORREOS_LIVE_BASE_URL = "https://preregistroenvios.correos.es/preregistroenvios"
+
+
+@dataclasses.dataclass(frozen=True)
+class CarrierSettings:
+    """Carrier test/live configuration (secrets are never logged)."""
+
+    mode: str
+    timeout_seconds: float
+
+    gls_base_url: str
+    gls_contact_id: str
+    gls_username: str
+    gls_password: str
+
+    seur_base_url: str
+    seur_client_id: str
+    seur_client_secret: str
+    seur_username: str
+    seur_password: str
+    seur_account_code: str
+    seur_vat: str
+    seur_sender_name: str
+    seur_sender_email: str
+    seur_sender_phone: str
+    seur_sender_street: str
+    seur_sender_city: str
+    seur_sender_zip: str
+    seur_sender_country: str
+
+    correos_base_url: str
+    correos_username: str
+    correos_password: str
+    correos_labeler_code: str
+    correos_sender_name: str
+    correos_sender_nif: str
+    correos_sender_company: str
+    correos_sender_street: str
+    correos_sender_city: str
+    correos_sender_province: str
+    correos_sender_zip: str
+    correos_sender_phone: str
+    correos_sender_email: str
+
+
+def _positive_float_env(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ConfigurationError(f"{name} must be a number, got {raw!r}.") from None
+    if value <= 0:
+        raise ConfigurationError(f"{name} must be greater than 0, got {value}.")
+    return value
+
+
+def get_carrier_settings() -> CarrierSettings:
+    """Return the carrier mode and credentials.
+
+    Missing credentials are not an error: the gateway falls back to the mock
+    carrier so the marketplace always works. A bad mode is always an error, so
+    a typo cannot silently book real shipments.
+    """
+    mode = (get_optional_env("CARRIER_MODE", DEFAULT_CARRIER_MODE) or DEFAULT_CARRIER_MODE).lower()
+    if mode not in _VALID_CARRIER_MODES:
+        raise ConfigurationError(
+            f"CARRIER_MODE must be one of {sorted(_VALID_CARRIER_MODES)}, got {mode!r}."
+        )
+
+    if mode == "live":
+        seur_default = DEFAULT_SEUR_LIVE_BASE_URL
+        correos_default = DEFAULT_CORREOS_LIVE_BASE_URL
+    else:
+        seur_default = DEFAULT_SEUR_SANDBOX_BASE_URL
+        correos_default = DEFAULT_CORREOS_SANDBOX_BASE_URL
+
+    return CarrierSettings(
+        mode=mode,
+        timeout_seconds=_positive_float_env(
+            "CARRIER_TIMEOUT_SECONDS", DEFAULT_CARRIER_TIMEOUT_SECONDS
+        ),
+        gls_base_url=get_optional_env("GLS_BASE_URL"),
+        gls_contact_id=get_optional_env("GLS_CONTACT_ID"),
+        gls_username=get_optional_env("GLS_USERNAME"),
+        gls_password=get_optional_env("GLS_PASSWORD"),
+        seur_base_url=get_optional_env("SEUR_BASE_URL", seur_default) or seur_default,
+        seur_client_id=get_optional_env("SEUR_CLIENT_ID"),
+        seur_client_secret=get_optional_env("SEUR_CLIENT_SECRET"),
+        seur_username=get_optional_env("SEUR_USERNAME"),
+        seur_password=get_optional_env("SEUR_PASSWORD"),
+        seur_account_code=get_optional_env("SEUR_ACCOUNT_CODE"),
+        seur_vat=get_optional_env("SEUR_VAT"),
+        seur_sender_name=get_optional_env("SEUR_SENDER_NAME", "HoDoWo") or "HoDoWo",
+        seur_sender_email=get_optional_env("SEUR_SENDER_EMAIL", "no-reply@hodowo.com"),
+        seur_sender_phone=get_optional_env("SEUR_SENDER_PHONE"),
+        seur_sender_street=get_optional_env("SEUR_SENDER_STREET", "Carrer de la Prova 1"),
+        seur_sender_city=get_optional_env("SEUR_SENDER_CITY", "Barcelona"),
+        seur_sender_zip=get_optional_env("SEUR_SENDER_ZIP", "08001"),
+        seur_sender_country=(get_optional_env("SEUR_SENDER_COUNTRY", "ES") or "ES").upper(),
+        correos_base_url=get_optional_env("CORREOS_BASE_URL", correos_default) or correos_default,
+        correos_username=get_optional_env("CORREOS_USERNAME"),
+        correos_password=get_optional_env("CORREOS_PASSWORD"),
+        correos_labeler_code=get_optional_env("CORREOS_LABELER_CODE"),
+        correos_sender_name=get_optional_env("CORREOS_SENDER_NAME", "HoDoWo"),
+        correos_sender_nif=get_optional_env("CORREOS_SENDER_NIF"),
+        correos_sender_company=get_optional_env("CORREOS_SENDER_COMPANY", "HoDoWo"),
+        correos_sender_street=get_optional_env("CORREOS_SENDER_STREET", "Carrer de la Prova 1"),
+        correos_sender_city=get_optional_env("CORREOS_SENDER_CITY", "Barcelona"),
+        correos_sender_province=get_optional_env("CORREOS_SENDER_PROVINCE", "Barcelona"),
+        correos_sender_zip=get_optional_env("CORREOS_SENDER_ZIP", "08001"),
+        correos_sender_phone=get_optional_env("CORREOS_SENDER_PHONE"),
+        correos_sender_email=get_optional_env("CORREOS_SENDER_EMAIL", "no-reply@hodowo.com"),
+    )
+
+
 def _client_ip(request: fastapi.Request) -> str:
     """Return the caller IP, honouring the proxy header Vercel sets."""
     forwarded = request.headers.get("x-forwarded-for")

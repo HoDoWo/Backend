@@ -32,6 +32,8 @@ def isolated_state(monkeypatch):
     monkeypatch.setattr(sellers, "_db", lambda: None)
     monkeypatch.setenv("HODOWO_ENV", "dev")
     monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
     original_companies = copy.deepcopy(sellers._registered_companies)
     original_sellers = copy.deepcopy(sellers._registered_sellers)
     sellers._registration_challenges.clear()
@@ -373,3 +375,52 @@ def test_registration_rate_limit_blocks_after_repeated_attempts():
         json={**BASE_REGISTRATION, "email": email},
     )
     assert response.status_code == 429
+
+
+def test_dev_code_is_hidden_on_production_deployments(monkeypatch):
+    monkeypatch.delenv("HODOWO_ENV", raising=False)
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    response = client.post(
+        "/api/sellers/register/start",
+        json={**BASE_REGISTRATION, "email": "person@production-parts.com"},
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert "dev_code" not in body
+    assert body["email_configured"] is False
+    assert body["email_sent"] is False
+
+
+def test_dev_code_is_returned_on_preview_deployments(monkeypatch):
+    monkeypatch.delenv("HODOWO_ENV", raising=False)
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    started = start("person@preview-parts.com")
+    assert started["dev_code"]
+    assert started["email_configured"] is False
+
+
+def test_resend_rotates_the_code_and_old_code_stops_working():
+    started = start("person@resend-parts.com")
+    old_code = started["dev_code"]
+
+    resent = client.post(
+        "/api/sellers/register/resend",
+        json={"registration_id": started["registration_id"]},
+    )
+    assert resent.status_code == 200, resent.text
+    new_code = resent.json()["dev_code"]
+    assert new_code and new_code != old_code
+
+    stale = verify(started, code=old_code)
+    assert stale.status_code == 400
+
+    fresh = verify(started, code=new_code)
+    assert fresh.status_code == 201, fresh.text
+
+
+def test_resend_rejects_an_unknown_registration():
+    response = client.post(
+        "/api/sellers/register/resend",
+        json={"registration_id": "does-not-exist-123"},
+    )
+    assert response.status_code == 404

@@ -20,6 +20,7 @@ import secrets
 import time
 import uuid
 from typing import Any, Literal, Optional
+from urllib.parse import quote
 
 import fastapi
 import logging_config
@@ -548,6 +549,15 @@ _company_products: dict[str, list[dict[str, Any]]] = {
     ]
 }
 
+
+def _seed_order_date(days_ago: int, hour: int = 10, minute: int = 0) -> str:
+    """Return an ISO timestamp relative to server start so demo orders stay recent."""
+    moment = dt.datetime.now() - dt.timedelta(days=days_ago)
+    return moment.replace(hour=hour, minute=minute, second=0, microsecond=0).isoformat(
+        timespec="seconds"
+    )
+
+
 _company_orders: dict[str, list[dict[str, Any]]] = {
     "bosch-home-appliances": [
         {
@@ -556,9 +566,18 @@ _company_orders: dict[str, list[dict[str, Any]]] = {
             "part_needed": "Bosch Genuine OEM Drain Pump Motor",
             "sku": "BSH-00145787",
             "customer": "Munich Field Tech #14",
+            "customer_email": "tech14@mueller-service.de",
+            "destination": "Landsberger Str. 12, 80339 Munich, DE",
+            "items_count": 1,
             "total": 38.50,
             "status": "Pending Dispatch",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "",
+            "tracking_number": "",
+            "weight_kg": 0.8,
             "created_at": "Today, 14:22",
+            "expected_delivery": "Tomorrow, 12:00",
+            "notes": "E18 drain fault. OEM pump requested by the field technician.",
         },
         {
             "id": "ORD-8492",
@@ -566,9 +585,18 @@ _company_orders: dict[str, list[dict[str, Any]]] = {
             "part_needed": "Bosch Universal Solenoid Water Inlet Valve",
             "sku": "BSH-00622324",
             "customer": "Augsburg Repair Hub",
+            "customer_email": "orders@augsburg-repair.de",
+            "destination": "Werner-von-Siemens-Str. 6, 86159 Augsburg, DE",
+            "items_count": 2,
             "total": 19.00,
             "status": "Pending Dispatch",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "",
+            "tracking_number": "",
+            "weight_kg": 0.4,
             "created_at": "Today, 11:05",
+            "expected_delivery": "Tomorrow, 17:00",
+            "notes": "Standard inlet valve restock for the workshop shelf.",
         },
         {
             "id": "ORD-8493",
@@ -576,9 +604,307 @@ _company_orders: dict[str, list[dict[str, Any]]] = {
             "part_needed": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
             "sku": "BSH-00680769",
             "customer": "Nuremberg Service Partner",
+            "customer_email": "dispatch@nbg-service.de",
+            "destination": "Fürther Str. 48, 90429 Nuremberg, DE",
+            "items_count": 1,
             "total": 42.00,
-            "status": "Dispatched",
-            "created_at": "Yesterday",
+            "status": "Shipped",
+            "fulfillment_channel": "self_ship",
+            "carrier": "SEUR",
+            "tracking_number": "SEUR-5829104471",
+            "weight_kg": 0.9,
+            "created_at": "Today, 09:12",
+            "shipped_at": "Today, 10:40",
+            "expected_delivery": "Tomorrow, 14:00",
+            "notes": "Self-ship parcel collected from the Munich depot.",
+        },
+        {
+            "id": "ORD-8494",
+            "appliance": "Bosch Dishwasher Serie 6",
+            "part_needed": "Bosch Maintenance Service Descaler Tabs (4-Pack)",
+            "sku": "BSH-00311918",
+            "customer": "Stuttgart Appliance Care",
+            "customer_email": "parts@stuttgart-care.de",
+            "destination": "Königstr. 21, 70173 Stuttgart, DE",
+            "items_count": 4,
+            "total": 14.50,
+            "status": "Delivered",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "GLS",
+            "tracking_number": "GLS-9938471205",
+            "weight_kg": 1.2,
+            "created_at": "Yesterday, 16:40",
+            "shipped_at": "Yesterday, 18:05",
+            "delivered_at": "Today, 09:18",
+            "expected_delivery": "Today, 12:00",
+            "notes": "Delivered to the workshop reception.",
+        },
+        {
+            "id": "ORD-8495",
+            "appliance": "Bosch Serie 8 Washing Machine",
+            "part_needed": "Bosch Genuine OEM Drain Pump Motor",
+            "sku": "BSH-00145787",
+            "customer": "Freiburg Home Services",
+            "customer_email": "warehouse@freiburg-home.de",
+            "destination": "Hauptstr. 90, 79104 Freiburg, DE",
+            "items_count": 1,
+            "total": 38.50,
+            "status": "Delivered",
+            "fulfillment_channel": "self_ship",
+            "carrier": "Correos",
+            "tracking_number": "COR-ES-8841209371",
+            "weight_kg": 0.8,
+            "created_at": "Yesterday, 13:05",
+            "shipped_at": "Yesterday, 15:20",
+            "delivered_at": "Today, 11:02",
+            "expected_delivery": "Today, 15:00",
+            "notes": "Correos Domicilio delivery, signed by the customer.",
+        },
+        {
+            "id": "ORD-8496",
+            "appliance": "Bosch Serie 6 Front-Load EcoSilence (9kg)",
+            "part_needed": "Bosch Serie 6 Front-Load EcoSilence Washing Machine (9kg)",
+            "sku": "WAN28281GB",
+            "customer": "Ingolstadt Property Group",
+            "customer_email": "facilities@ingolstadt-property.de",
+            "destination": "Schloßlände 30, 85049 Ingolstadt, DE",
+            "items_count": 1,
+            "total": 749.00,
+            "status": "Shipped",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "DHL",
+            "tracking_number": "DHL-ES-77219003",
+            "weight_kg": 74.0,
+            "created_at": "Yesterday, 09:30",
+            "shipped_at": "Yesterday, 14:10",
+            "expected_delivery": "Tomorrow, 09:00",
+            "notes": "Two-person pallet delivery. Call the site manager 30 minutes ahead.",
+        },
+        {
+            "id": "ORD-8497",
+            "appliance": "Bosch Serie 4 Washing Machine",
+            "part_needed": "Bosch Universal Solenoid Water Inlet Valve",
+            "sku": "BSH-00622324",
+            "customer": "Ulm Repair Collective",
+            "customer_email": "hello@ulm-repair.de",
+            "destination": "Neue Str. 17, 89073 Ulm, DE",
+            "items_count": 1,
+            "total": 19.00,
+            "status": "Returned",
+            "fulfillment_channel": "self_ship",
+            "carrier": "SEUR",
+            "tracking_number": "SEUR-5829001188",
+            "weight_kg": 0.4,
+            "created_at": _seed_order_date(2, 15, 25),
+            "shipped_at": _seed_order_date(2, 17, 0),
+            "returned_at": _seed_order_date(1, 10, 15),
+            "expected_delivery": "Delivered",
+            "return_reason": "Customer ordered the wrong valve series.",
+            "notes": "Return received with the original packaging.",
+        },
+        {
+            "id": "ORD-8498",
+            "appliance": "Bosch Serie 4 Front Load",
+            "part_needed": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
+            "sku": "BSH-00680769",
+            "customer": "Regensburg Field Service",
+            "customer_email": "ops@regensburg-field.de",
+            "destination": "Maximilianstr. 3, 93047 Regensburg, DE",
+            "items_count": 1,
+            "total": 42.00,
+            "status": "Delivered",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "Howdowo Fleet",
+            "tracking_number": "HF-2026-1128",
+            "weight_kg": 0.9,
+            "created_at": _seed_order_date(3, 11, 40),
+            "shipped_at": _seed_order_date(3, 13, 15),
+            "delivered_at": _seed_order_date(2, 8, 50),
+            "expected_delivery": "Next-day",
+            "notes": "Howdowo Direct 24h route, delivered on the first attempt.",
+        },
+        {
+            "id": "ORD-8499",
+            "appliance": "Bosch Dishwasher Serie 4",
+            "part_needed": "Bosch Maintenance Service Descaler Tabs (4-Pack)",
+            "sku": "BSH-00311918",
+            "customer": "Heilbronn Parts Counter",
+            "customer_email": "counter@heilbronn-parts.de",
+            "destination": "Allee 8, 74072 Heilbronn, DE",
+            "items_count": 3,
+            "total": 14.50,
+            "status": "Shipped",
+            "fulfillment_channel": "self_ship",
+            "carrier": "Correos",
+            "tracking_number": "COR-ES-8841204420",
+            "weight_kg": 0.9,
+            "created_at": _seed_order_date(3, 8, 20),
+            "shipped_at": _seed_order_date(3, 9, 45),
+            "expected_delivery": "2-3 business days",
+            "notes": "Economy parcel for a low-urgency consumable.",
+        },
+        {
+            "id": "ORD-8500",
+            "appliance": "Bosch Serie 6 Washing Machine",
+            "part_needed": "Bosch Genuine OEM Drain Pump Motor",
+            "sku": "BSH-00145787",
+            "customer": "Karlsruhe Appliance Lab",
+            "customer_email": "lab@karlsruhe-appliance.de",
+            "destination": "Kaiserstr. 55, 76133 Karlsruhe, DE",
+            "items_count": 2,
+            "total": 38.50,
+            "status": "Pending Dispatch",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "",
+            "tracking_number": "",
+            "weight_kg": 1.6,
+            "created_at": _seed_order_date(4, 16, 10),
+            "expected_delivery": "Tomorrow, 12:00",
+            "notes": "Awaiting stock pick confirmation from the Munich depot.",
+        },
+        {
+            "id": "ORD-8501",
+            "appliance": "Bosch Serie 6 Front-Load EcoSilence (9kg)",
+            "part_needed": "Bosch Serie 6 Front-Load EcoSilence Washing Machine (9kg)",
+            "sku": "WAN28281GB",
+            "customer": "Bodensee Holiday Rentals",
+            "customer_email": "maintenance@bodensee-rentals.de",
+            "destination": "Seestr. 14, 78462 Konstanz, DE",
+            "items_count": 1,
+            "total": 749.00,
+            "status": "Pending Dispatch",
+            "fulfillment_channel": "self_ship",
+            "carrier": "",
+            "tracking_number": "",
+            "weight_kg": 74.0,
+            "created_at": _seed_order_date(5, 10, 5),
+            "expected_delivery": "Pallet freight, 2-3 days",
+            "notes": "Seller must book a pallet carrier before the dispatch deadline.",
+        },
+        {
+            "id": "ORD-8502",
+            "appliance": "Bosch Serie 4 Washing Machine",
+            "part_needed": "Bosch Universal Solenoid Water Inlet Valve",
+            "sku": "BSH-00622324",
+            "customer": "Mannheim Service Center",
+            "customer_email": "service@mannheim-center.de",
+            "destination": "Q7, 21, 68161 Mannheim, DE",
+            "items_count": 1,
+            "total": 19.00,
+            "status": "Delivered",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "GLS",
+            "tracking_number": "GLS-9938460021",
+            "weight_kg": 0.4,
+            "created_at": _seed_order_date(6, 12, 30),
+            "shipped_at": _seed_order_date(6, 14, 0),
+            "delivered_at": _seed_order_date(5, 10, 20),
+            "expected_delivery": "Next-day",
+            "notes": "Delivered to the service counter.",
+        },
+        {
+            "id": "ORD-8503",
+            "appliance": "Bosch Serie 4 Front Load",
+            "part_needed": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
+            "sku": "BSH-00680769",
+            "customer": "Würzburg Repair Network",
+            "customer_email": "orders@wuerzburg-repair.de",
+            "destination": "Domstr. 18, 97070 Würzburg, DE",
+            "items_count": 1,
+            "total": 42.00,
+            "status": "Shipped",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "DHL",
+            "tracking_number": "DHL-ES-77188214",
+            "weight_kg": 0.9,
+            "created_at": _seed_order_date(7, 9, 15),
+            "shipped_at": _seed_order_date(7, 11, 0),
+            "expected_delivery": "Today, 17:00",
+            "notes": "Out for delivery on the afternoon route.",
+        },
+        {
+            "id": "ORD-8504",
+            "appliance": "Bosch Serie 6 Washing Machine",
+            "part_needed": "Bosch Genuine OEM Drain Pump Motor",
+            "sku": "BSH-00145787",
+            "customer": "Pforzheim Field Tech #3",
+            "customer_email": "tech3@pforzheim-service.de",
+            "destination": "Marktplatz 7, 75175 Pforzheim, DE",
+            "items_count": 1,
+            "total": 38.50,
+            "status": "Returned",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "Howdowo Fleet",
+            "tracking_number": "HF-2026-1121",
+            "weight_kg": 0.8,
+            "created_at": _seed_order_date(8, 13, 50),
+            "shipped_at": _seed_order_date(8, 15, 10),
+            "returned_at": _seed_order_date(4, 9, 30),
+            "expected_delivery": "Delivered",
+            "return_reason": "Drain pump arrived with a cracked housing.",
+            "notes": "Replacement unit dispatched under warranty.",
+        },
+        {
+            "id": "ORD-8505",
+            "appliance": "Bosch Dishwasher Serie 6",
+            "part_needed": "Bosch Maintenance Service Descaler Tabs (4-Pack)",
+            "sku": "BSH-00311918",
+            "customer": "Baden-Baden Hospitality",
+            "customer_email": "purchasing@baden-hospitality.de",
+            "destination": "Lichtentaler Str. 22, 76530 Baden-Baden, DE",
+            "items_count": 6,
+            "total": 14.50,
+            "status": "Delivered",
+            "fulfillment_channel": "self_ship",
+            "carrier": "SEUR",
+            "tracking_number": "SEUR-5828800134",
+            "weight_kg": 1.8,
+            "created_at": _seed_order_date(9, 10, 45),
+            "shipped_at": _seed_order_date(9, 12, 15),
+            "delivered_at": _seed_order_date(7, 9, 5),
+            "expected_delivery": "Signed at reception",
+            "notes": "Six-pack order for the hotel maintenance team.",
+        },
+        {
+            "id": "ORD-8506",
+            "appliance": "Bosch Serie 4 Washing Machine",
+            "part_needed": "Bosch Universal Solenoid Water Inlet Valve",
+            "sku": "BSH-00622324",
+            "customer": "Esslingen Trade Counter",
+            "customer_email": "trade@esslingen-parts.de",
+            "destination": "Ritterstr. 9, 73728 Esslingen, DE",
+            "items_count": 1,
+            "total": 19.00,
+            "status": "Pending Dispatch",
+            "fulfillment_channel": "hodowo_direct",
+            "carrier": "",
+            "tracking_number": "",
+            "weight_kg": 0.4,
+            "created_at": _seed_order_date(11, 15, 35),
+            "expected_delivery": "Tomorrow, 12:00",
+            "notes": "Customer asked to combine with the next valve shipment.",
+        },
+        {
+            "id": "ORD-8507",
+            "appliance": "Bosch Serie 4 Front Load",
+            "part_needed": "Bosch Serie 4 Drum Door Rubber Seal Gasket",
+            "sku": "BSH-00680769",
+            "customer": "Tübingen Appliance Studio",
+            "customer_email": "studio@tuebingen-appliance.de",
+            "destination": "Wilhelmstr. 33, 72074 Tübingen, DE",
+            "items_count": 1,
+            "total": 42.00,
+            "status": "Returned",
+            "fulfillment_channel": "self_ship",
+            "carrier": "GLS",
+            "tracking_number": "GLS-9938201144",
+            "weight_kg": 0.9,
+            "created_at": _seed_order_date(13, 11, 25),
+            "shipped_at": _seed_order_date(13, 13, 0),
+            "returned_at": _seed_order_date(10, 14, 20),
+            "expected_delivery": "Delivered",
+            "return_reason": "Gasket did not match the Serie 4 door ring.",
+            "notes": "Refund issued after the return inspection.",
         },
     ]
 }
@@ -646,6 +972,10 @@ class SellerLoginRequest(BaseModel):
 class SellerRegisterVerifyRequest(BaseModel):
     registration_id: str = Field(..., min_length=8, max_length=200)
     code: str = Field(..., min_length=4, max_length=10)
+
+
+class SellerResendCodeRequest(BaseModel):
+    registration_id: str = Field(..., min_length=8, max_length=200)
 
 
 class DomainCheckRequest(BaseModel):
@@ -787,7 +1117,12 @@ class SellerTelemetryEventRequest(BaseModel):
 
 
 class SellerOrderStatusRequest(BaseModel):
-    status: str = Field(..., min_length=1, max_length=40)
+    status: Optional[str] = Field(default=None, max_length=40)
+    carrier: Optional[str] = Field(default=None, max_length=60)
+    tracking_number: Optional[str] = Field(default=None, max_length=120)
+    label_url: Optional[str] = Field(default=None, max_length=1000)
+    expected_delivery: Optional[str] = Field(default=None, max_length=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
 
 
 def _compute_status(stock: int, current_status: Optional[str] = None) -> str:
@@ -843,6 +1178,304 @@ def _order_status(order: dict[str, Any]) -> str:
     return str(order.get("status") or "").strip().lower()
 
 
+# ---------------------------------------------------------------------------
+# Orders & fulfilment presentation helpers
+# ---------------------------------------------------------------------------
+
+_ORDER_STATUS_LABELS = {
+    "pending": "Pending",
+    "shipped": "Shipped",
+    "delivered": "Delivered",
+    "returned": "Returned",
+}
+
+_FULFILLMENT_LABELS = {
+    "hodowo_direct": "Howdowo Direct 24h",
+    "self_ship": "Self-Ship",
+}
+
+_CARRIER_LABELS = {
+    "correos": "Correos",
+    "gls": "GLS",
+    "dhl": "DHL",
+    "seur": "SEUR",
+    "inpost": "InPost",
+    "mondial_relay": "Mondial Relay",
+    "howdowo_fleet": "Howdowo Fleet",
+}
+
+# Public tracking pages. They are only a convenience link; the label and the
+# carrier webhook remain the source of truth for the shipment status.
+_CARRIER_TRACKING_URLS = {
+    "correos": "https://www.correos.es/es/es/herramientas/localizador/envios/detalle?tracking-number={tracking}",
+    "gls": "https://gls-group.com/ES/es/seguimiento-de-paquetes?match={tracking}",
+    "dhl": "https://www.dhl.com/es-es/home/rastreo.html?tracking-id={tracking}",
+    "seur": "https://www.seur.com/livetracking/?segOnlineIdentificador={tracking}",
+    "inpost": "https://inpost.es/pl/sledzenie/list/1/{tracking}",
+    "mondial_relay": "https://www.mondialrelay.es/seguimiento-de-su-envio.htm?ens={tracking}",
+}
+
+_ORDER_SHIPPED_RE = re.compile(
+    r"dispatch|ship|transit|out for delivery|label printed|collected|handed over",
+    re.IGNORECASE,
+)
+_ORDER_DELIVERED_RE = re.compile(r"deliver|complete|received", re.IGNORECASE)
+
+
+def _carrier_key(raw: Any) -> str:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return ""
+    if "correos" in text or "citypaq" in text:
+        return "correos"
+    if "gls" in text:
+        return "gls"
+    if "dhl" in text:
+        return "dhl"
+    if "seur" in text:
+        return "seur"
+    if "inpost" in text:
+        return "inpost"
+    if "mondial" in text:
+        return "mondial_relay"
+    if "howdowo" in text or "fleet" in text:
+        return "howdowo_fleet"
+    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:40]
+
+
+def _carrier_label(raw: Any, key: str | None = None) -> str:
+    key = key if key is not None else _carrier_key(raw)
+    if key in _CARRIER_LABELS:
+        return _CARRIER_LABELS[key]
+    return str(raw or "").strip()
+
+
+def _tracking_url(carrier_key: str, tracking_number: str) -> str:
+    if not carrier_key or not tracking_number:
+        return ""
+    template = _CARRIER_TRACKING_URLS.get(carrier_key)
+    if not template:
+        return ""
+    return template.format(tracking=quote(tracking_number, safe=""))
+
+
+def _fulfillment_key(raw: Any) -> str:
+    text = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if "self" in text or "seller" in text or "merchant" in text:
+        return "self_ship"
+    return "hodowo_direct"
+
+
+def _order_status_key(raw: Any) -> str:
+    status = str(raw or "").strip()
+    if _RETURN_STATUS.search(status):
+        return "returned"
+    if re.search(r"pending|processing|placed|awaiting|on hold", status, re.IGNORECASE):
+        return "pending"
+    if _ORDER_DELIVERED_RE.search(status):
+        return "delivered"
+    if _ORDER_SHIPPED_RE.search(status):
+        return "shipped"
+    return "pending"
+
+
+def _order_field(order: dict[str, Any], *keys: str, default: Any = "") -> Any:
+    for key in keys:
+        value = order.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
+def _destination_text(raw: Any) -> str:
+    if isinstance(raw, dict):
+        parts = [
+            raw.get("line1") or raw.get("street"),
+            raw.get("line2"),
+            raw.get("postal_code") or raw.get("zip"),
+            raw.get("city") or raw.get("town"),
+            raw.get("country"),
+        ]
+        return ", ".join(str(part).strip() for part in parts if str(part or "").strip())
+    return str(raw or "").strip()
+
+
+def _order_date_label(when: dt.datetime | None, raw: Any, now: dt.datetime) -> str:
+    if when is None:
+        return str(raw or "")
+    if when.date() == now.date():
+        return f"Today, {when.strftime('%H:%M')}"
+    if when.date() == (now - dt.timedelta(days=1)).date():
+        return f"Yesterday, {when.strftime('%H:%M')}"
+    return when.strftime("%b %d, %Y")
+
+
+def _order_weight(order: dict[str, Any], shipment: dict[str, Any]) -> float:
+    raw = _order_field(order, "weight_kg", default=shipment.get("weight_kg"))
+    try:
+        return round(float(raw or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _order_items_count(order: dict[str, Any], items: list[Any]) -> int:
+    raw = _order_field(order, "items_count", default=None)
+    if raw is not None:
+        try:
+            return max(1, int(raw))
+        except (TypeError, ValueError):
+            pass
+    return max(1, len(items))
+
+
+def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> dict[str, Any]:
+    """Return the stable order shape shared by the table, CSV and labels."""
+    now = now or dt.datetime.now()
+    shipment = order.get("shipment") if isinstance(order.get("shipment"), dict) else {}
+    items = order.get("items") if isinstance(order.get("items"), list) else []
+    first_item = items[0] if items and isinstance(items[0], dict) else {}
+
+    raw_status = str(order.get("status") or "Pending Dispatch").strip()
+    status_key = _order_status_key(raw_status)
+    fulfillment_key = _fulfillment_key(
+        _order_field(
+            order,
+            "fulfillment_channel",
+            "fulfillment",
+            "shipping_method",
+            default=_order_field(shipment, "method", "fulfillment_channel", default=""),
+        )
+    )
+    carrier_raw = _order_field(
+        order, "carrier", "shipping_carrier", default=shipment.get("carrier", "")
+    )
+    carrier_key = _carrier_key(carrier_raw)
+    tracking_number = str(
+        _order_field(
+            order,
+            "tracking_number",
+            "tracking_code",
+            default=shipment.get("tracking_number", ""),
+        )
+        or ""
+    ).strip()
+
+    created_raw = order.get("created_at")
+    created = _parse_order_date(created_raw, now)
+
+    return {
+        "id": str(order.get("id") or order.get("order_id") or ""),
+        "appliance": str(
+            order.get("appliance")
+            or first_item.get("title")
+            or "Marketplace order"
+        ),
+        "part_needed": str(
+            order.get("part_needed")
+            or first_item.get("title")
+            or "OEM part"
+        ),
+        "sku": str(
+            order.get("sku")
+            or first_item.get("sku")
+            or first_item.get("product_id")
+            or ""
+        ),
+        "product_id": str(
+            order.get("product_id") or first_item.get("product_id") or ""
+        ),
+        "customer": str(order.get("customer") or order.get("uid") or "Buyer"),
+        "customer_email": str(
+            order.get("customer_email")
+            or order.get("email")
+            or order.get("buyer_email")
+            or ""
+        ),
+        "destination": _destination_text(
+            _order_field(
+                order,
+                "destination",
+                "shipping_address",
+                "address",
+                default=shipment.get("destination", ""),
+            )
+        ),
+        "items_count": _order_items_count(order, items),
+        "total": _round_money(_order_total(order)),
+        "status": raw_status,
+        "status_key": status_key,
+        "status_label": _ORDER_STATUS_LABELS[status_key],
+        "fulfillment_channel": fulfillment_key,
+        "fulfillment_label": _FULFILLMENT_LABELS[fulfillment_key],
+        "carrier": _carrier_label(carrier_raw, carrier_key),
+        "carrier_key": carrier_key,
+        "tracking_number": tracking_number,
+        "tracking_url": _tracking_url(carrier_key, tracking_number),
+        "label_url": str(order.get("label_url") or shipment.get("label_url") or ""),
+        "weight_kg": _order_weight(order, shipment),
+        "created_at": str(created_raw or ""),
+        "created_at_iso": created.isoformat() if created else "",
+        "created_at_label": _order_date_label(created, created_raw, now),
+        "shipped_at": str(order.get("shipped_at") or shipment.get("shipped_at") or ""),
+        "delivered_at": str(
+            order.get("delivered_at") or shipment.get("delivered_at") or ""
+        ),
+        "returned_at": str(order.get("returned_at") or ""),
+        "expected_delivery": str(
+            order.get("expected_delivery")
+            or shipment.get("expected_delivery")
+            or ""
+        ),
+        "return_reason": str(order.get("return_reason") or ""),
+        "notes": str(order.get("notes") or ""),
+    }
+
+
+def _orders_summary(orders: list[dict[str, Any]], now: dt.datetime | None = None) -> dict[str, Any]:
+    """Aggregate KPI counts and values from the normalized order list."""
+    now = now or dt.datetime.now()
+    counts = {key: 0 for key in ("all", "pending", "shipped", "delivered", "returned")}
+    values = {key: 0.0 for key in counts}
+    fulfillment = {"hodowo_direct": 0, "self_ship": 0}
+    carrier_counts: dict[str, int] = {}
+    orders_today = 0
+
+    for order in orders:
+        key = str(order.get("status_key") or "pending")
+        if key not in counts:
+            key = "pending"
+        total = _order_total(order)
+        counts[key] += 1
+        counts["all"] += 1
+        values[key] += total
+        values["all"] += total
+
+        channel = str(order.get("fulfillment_channel") or "hodowo_direct")
+        fulfillment[channel] = fulfillment.get(channel, 0) + 1
+        carrier = str(order.get("carrier") or "").strip()
+        if carrier:
+            carrier_counts[carrier] = carrier_counts.get(carrier, 0) + 1
+
+        created = _parse_order_date(order.get("created_at"), now)
+        if created is not None and created.date() == now.date():
+            orders_today += 1
+
+    return {
+        "total": counts["all"],
+        "orders_today": orders_today,
+        "counts": counts,
+        "values": {key: _round_money(value) for key, value in values.items()},
+        "gmv": _round_money(values["all"]),
+        "pending_value": _round_money(values["pending"]),
+        "average_order_value": (
+            _round_money(values["all"] / counts["all"]) if counts["all"] else 0.0
+        ),
+        "return_rate": _percent(counts["returned"], counts["all"]),
+        "fulfillment": fulfillment,
+        "carrier_counts": carrier_counts,
+    }
+
+
 def _from_epoch(value: float) -> dt.datetime | None:
     milliseconds = value if value > 1e12 else value * 1000 if value > 1e9 else None
     if milliseconds is None:
@@ -881,9 +1514,16 @@ def _parse_order_date(raw: Any, now: dt.datetime) -> dt.datetime | None:
             date = date.replace(hour=int(today.group(1)), minute=int(today.group(2)))
         return date
 
-    if re.match(r"^yesterday", text, re.IGNORECASE):
+    yesterday = re.match(
+        r"^yesterday(?:\s*,\s*(\d{1,2}):(\d{2}))?", text, re.IGNORECASE
+    )
+    if yesterday:
         date = dt.datetime(now.year, now.month, now.day) - dt.timedelta(days=1)
-        return date.replace(hour=12)
+        if yesterday.group(1) and yesterday.group(2):
+            date = date.replace(hour=int(yesterday.group(1)), minute=int(yesterday.group(2)))
+        else:
+            date = date.replace(hour=12)
+        return date
 
     return None
 
@@ -1517,8 +2157,12 @@ def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
                 if total is None and data.get("total_cents") is not None:
                     total = round(float(data["total_cents"]) / 100.0, 2)
                 first_item = (data.get("items") or [{}])[0]
+                shipment = (
+                    data.get("shipment") if isinstance(data.get("shipment"), dict) else {}
+                )
                 items.append(
                     {
+                        **data,
                         "id": data.get("order_id") or doc.id,
                         "appliance": data.get("appliance") or first_item.get("title") or "Marketplace Order",
                         "part_needed": data.get("part_needed") or first_item.get("title") or "OEM Part",
@@ -1527,8 +2171,24 @@ def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
                         # product even when the marketplace id is not the SKU.
                         "product_id": data.get("product_id") or first_item.get("product_id") or "",
                         "customer": data.get("customer") or data.get("uid") or "Buyer",
+                        "customer_email": data.get("customer_email") or data.get("email") or "",
+                        "destination": data.get("destination")
+                        or data.get("shipping_address")
+                        or data.get("address")
+                        or shipment.get("destination")
+                        or "",
+                        "items_count": data.get("items_count") or len(data.get("items") or []),
                         "total": float(total or 0.0),
                         "status": data.get("status") or "Pending Dispatch",
+                        "fulfillment_channel": data.get("fulfillment_channel")
+                        or shipment.get("method")
+                        or "",
+                        "carrier": data.get("carrier") or shipment.get("carrier") or "",
+                        "tracking_number": data.get("tracking_number")
+                        or shipment.get("tracking_number")
+                        or "",
+                        "label_url": data.get("label_url") or shipment.get("label_url") or "",
+                        "weight_kg": data.get("weight_kg") or shipment.get("weight_kg"),
                         "created_at": str(data.get("created_at") or ""),
                     }
                 )
@@ -1780,18 +2440,16 @@ async def start_seller_registration(
         "company_name": company.get("legal_name") if company else req.company_name.strip(),
         "verification_path": verification_path,
         "requires_email_verification": True,
+        "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
         "message": "Enter the verification code sent to your work email.",
     }
-    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
-        "dev",
-        "development",
-        "local",
-        "test",
-    }:
-        # Local development has no SMTP provider. Never expose this in prod.
+    if not sent and seller_auth.is_development_environment():
+        # Local development and previews have no mail provider. Never expose
+        # the OTP in production.
         response["dev_code"] = code
         response["message"] = (
-            "SMTP is not configured locally; use the development code shown below."
+            "Email delivery is not configured; use the development code shown below."
         )
     return response
 
@@ -1961,6 +2619,53 @@ async def verify_seller_registration(
         "company": _company_public(company) if company else None,
         "verification": verification,
     }
+
+
+@sellers_router.post("/register/resend")
+async def resend_seller_verification(
+    req: SellerResendCodeRequest, request: fastapi.Request
+) -> dict[str, Any]:
+    """Rotate the OTP of an in-flight registration and email it again."""
+    challenge = _get_challenge(req.registration_id)
+    if not challenge:
+        raise fastapi.HTTPException(
+            status_code=404, detail="Registration challenge not found or already used."
+        )
+    if float(challenge.get("expires_at", 0)) < time.time():
+        _delete_challenge(req.registration_id)
+        raise fastapi.HTTPException(
+            status_code=410, detail="The verification code expired. Please start again."
+        )
+
+    email = str(challenge.get("email") or "")
+    client_ip = request.client.host if request.client else "unknown"
+    _rate_limit_registration(client_ip, email)
+
+    code = seller_auth.generate_otp()
+    challenge["code_hash"] = seller_auth.hash_otp(req.registration_id, code)
+    challenge["expires_at"] = time.time() + _REGISTRATION_CHALLENGE_TTL_SECONDS
+    challenge["attempts"] = 0
+    challenge["resent_at"] = time.time()
+    _save_challenge(req.registration_id, challenge)
+
+    payload = challenge.get("payload") or {}
+    sent = seller_auth.send_verification_email(
+        email, code, str(payload.get("company_name") or "")
+    )
+    response: dict[str, Any] = {
+        "success": True,
+        "registration_id": req.registration_id,
+        "email": email,
+        "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
+        "message": "A new verification code was sent to your work email.",
+    }
+    if not sent and seller_auth.is_development_environment():
+        response["dev_code"] = code
+        response["message"] = (
+            "Email delivery is not configured; use the development code shown below."
+        )
+    return response
 
 
 @sellers_router.post("/register/resume")
@@ -2192,15 +2897,11 @@ async def invite_seller(
         "success": True,
         "invitation": invitation,
         "email_sent": sent,
+        "email_configured": seller_auth.email_delivery_configured(),
     }
-    if not sent and os.getenv("HODOWO_ENV", "").strip().lower() in {
-        "dev",
-        "development",
-        "local",
-        "test",
-    }:
+    if not sent and seller_auth.is_development_environment():
         response["message"] = (
-            "SMTP is not configured locally; the invitation is recorded and "
+            "Email delivery is not configured; the invitation is recorded and "
             "the colleague can register with this email."
         )
     return response
@@ -2729,9 +3430,33 @@ async def batch_update_status(
 async def list_seller_orders(
     request: fastapi.Request, company_id: Optional[str] = None
 ) -> dict[str, Any]:
-    """Return repair orders matched to the seller's company."""
+    """Return repair orders plus fulfilment KPIs computed from real order data."""
     company_id = _require_company(request, company_id)
-    return {"orders": _load_company_orders(company_id)}
+    now = dt.datetime.now()
+    orders = [_normalize_order(order, now) for order in _load_company_orders(company_id)]
+    orders.sort(key=lambda order: order.get("created_at_iso") or "", reverse=True)
+    return {
+        "orders": orders,
+        "summary": _orders_summary(orders, now),
+        "generated_at": now.isoformat(),
+    }
+
+
+@sellers_router.get("/orders/{order_id}")
+async def get_seller_order(
+    order_id: str,
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Return a single normalized order, including label and tracking data."""
+    company_id = _require_company(request, company_id)
+    order = next(
+        (item for item in _load_company_orders(company_id) if item.get("id") == order_id),
+        None,
+    )
+    if not order:
+        raise fastapi.HTTPException(status_code=404, detail="Order not found.")
+    return {"order": _normalize_order(order)}
 
 
 @sellers_router.patch("/orders/{order_id}")
@@ -2741,14 +3466,40 @@ async def update_seller_order(
     company_id: Optional[str] = None,
     req: Optional[SellerOrderStatusRequest] = None,
 ) -> dict[str, Any]:
-    """Update an order status (defaults to Dispatched) and record the telemetry it implies."""
+    """Update an order status, carrier and tracking data, and record telemetry."""
     company_id = _require_company(request, company_id)
     orders = _load_company_orders(company_id)
     order = next((o for o in orders if o["id"] == order_id), None)
     if not order:
         raise fastapi.HTTPException(status_code=404, detail="Order not found.")
     previous_status = str(order.get("status") or "")
-    order["status"] = (req.status.strip() if req and req.status.strip() else "Dispatched")
+
+    if req is None:
+        # Backwards-compatible dispatch shortcut used by the first dashboard.
+        order["status"] = "Dispatched"
+    elif req.status and req.status.strip():
+        order["status"] = req.status.strip()
+
+    for field in (
+        "carrier",
+        "tracking_number",
+        "label_url",
+        "expected_delivery",
+        "notes",
+    ):
+        value = getattr(req, field, None) if req is not None else None
+        if value is not None and str(value).strip():
+            order[field] = str(value).strip()
+
+    status_key = _order_status_key(order.get("status"))
+    timestamp = dt.datetime.now().isoformat(timespec="seconds")
+    if status_key == "shipped" and not order.get("shipped_at"):
+        order["shipped_at"] = timestamp
+    if status_key == "delivered" and not order.get("delivered_at"):
+        order["delivered_at"] = timestamp
+    if status_key == "returned" and not order.get("returned_at"):
+        order["returned_at"] = timestamp
+
     _company_orders[company_id] = orders
     _save_order_doc(company_id, order)
     try:
@@ -2760,7 +3511,7 @@ async def update_seller_order(
         )
     except Exception as exc:  # noqa: BLE001 - telemetry must not break the update
         logger.warning("Could not record order telemetry for %s: %s", order_id, exc)
-    return {"success": True, "order": order}
+    return {"success": True, "order": _normalize_order(order)}
 
 
 @sellers_router.get("/analytics")

@@ -37,6 +37,12 @@ def listing_images_in_firestore(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def mock_carriers(monkeypatch):
+    """Tests never call a real carrier, even if a developer's .env says sandbox."""
+    monkeypatch.setenv("CARRIER_MODE", "mock")
+
+
+@pytest.fixture(autouse=True)
 def reset_rate_limiter():
     """Clear the in-memory rate-limit counters so tests are independent."""
     import ai_quota

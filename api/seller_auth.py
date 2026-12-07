@@ -303,15 +303,62 @@ def verify_otp(challenge_id: str, code: str, expected_hash: str) -> bool:
     return hmac.compare_digest(hash_otp(challenge_id, (code or "").strip()), expected_hash)
 
 
-def send_verification_email(to_email: str, code: str, company_name: str) -> bool:
-    """Send the OTP through SMTP when configured; otherwise return False.
+def email_delivery_configured() -> bool:
+    """Return True when at least one transactional email transport is configured."""
+    return bool(
+        os.getenv("SMTP_HOST", "").strip()
+        or os.getenv("RESEND_API_KEY", "").strip()
+    )
 
-    Local development has no mail provider.  The registration endpoint exposes
-    the code in the response only when the environment is not production.
+
+def is_development_environment() -> bool:
+    """True for local dev and Vercel previews, false for production.
+
+    ``HODOWO_ENV`` is authoritative when set.  Otherwise Vercel's own
+    ``VERCEL_ENV`` decides, and a plain local process counts as development.
     """
+    environment = os.getenv("HODOWO_ENV", "").strip().lower()
+    if environment in {"prod", "production"}:
+        return False
+    if environment in {"dev", "development", "local", "test"}:
+        return True
+    vercel_environment = os.getenv("VERCEL_ENV", "").strip().lower()
+    if vercel_environment == "production":
+        return False
+    return True
+
+
+def _send_with_resend(to_email: str, subject: str, text: str) -> bool:
+    """Send one email through the Resend HTTP API when configured."""
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    if not api_key:
+        return False
+    sender = os.getenv(
+        "RESEND_FROM", os.getenv("SMTP_FROM", "no-reply@hodowo.com")
+    ).strip()
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "from": sender,
+                "to": [to_email],
+                "subject": subject,
+                "text": text,
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        return True
+    except Exception as exc:  # noqa: BLE001 - mail failure must not crash the request
+        logger.warning("Resend delivery failed: %s", exc)
+        return False
+
+
+def _send_with_smtp(to_email: str, subject: str, text: str) -> bool:
+    """Send one email through SMTP when configured."""
     host = os.getenv("SMTP_HOST", "").strip()
     if not host:
-        logger.warning("SMTP is not configured; seller verification email was not sent.")
         return False
 
     try:
@@ -321,18 +368,17 @@ def send_verification_email(to_email: str, code: str, company_name: str) -> bool
     username = os.getenv("SMTP_USERNAME", "").strip()
     password = os.getenv("SMTP_PASSWORD", "")
     sender = os.getenv("SMTP_FROM", username or "no-reply@hodowo.com").strip()
-    use_tls = os.getenv("SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}
+    use_tls = os.getenv("SMTP_STARTTLS", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+    }
 
     message = EmailMessage()
     message["From"] = sender
     message["To"] = to_email
-    message["Subject"] = "Verify your Howdowo seller email"
-    message.set_content(
-        f"Hello,\n\n"
-        f"Use this code to verify your work email for {company_name}:\n\n"
-        f"    {code}\n\n"
-        f"The code expires in 15 minutes. If you did not request this, ignore this email.\n"
-    )
+    message["Subject"] = subject
+    message.set_content(text)
 
     try:
         if port == 465:
@@ -348,57 +394,59 @@ def send_verification_email(to_email: str, code: str, company_name: str) -> bool
                     smtp.login(username, password)
                 smtp.send_message(message)
         return True
-    except Exception as exc:  # noqa: BLE001 - mail failure must not crash registration
-        logger.warning("Could not send seller verification email: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - mail failure must not crash the request
+        logger.warning("Could not send email through SMTP: %s", exc)
         return False
+
+
+def send_email(to_email: str, subject: str, text: str) -> bool:
+    """Deliver an email through Resend or SMTP, whichever is configured."""
+    if _send_with_resend(to_email, subject, text):
+        return True
+    if _send_with_smtp(to_email, subject, text):
+        return True
+    if not email_delivery_configured():
+        logger.warning(
+            "No email transport is configured (set SMTP_HOST or RESEND_API_KEY); "
+            "the message to %s was not sent.",
+            to_email,
+        )
+    return False
+
+
+def send_verification_email(to_email: str, code: str, company_name: str) -> bool:
+    """Send the OTP through Resend or SMTP; return False when neither works.
+
+    Local development and preview deployments have no mail provider.  The
+    registration endpoint exposes the code in the response only when the
+    environment is not production.
+    """
+    return send_email(
+        to_email,
+        "Verify your Howdowo seller email",
+        (
+            f"Hello,\n\n"
+            f"Use this code to verify your work email for {company_name}:\n\n"
+            f"    {code}\n\n"
+            f"The code expires in 15 minutes. If you did not request this, ignore this email.\n"
+        ),
+    )
 
 
 def send_invitation_email(to_email: str, company_name: str, inviter_name: str) -> bool:
     """Tell an invited colleague to register with their work email."""
-    host = os.getenv("SMTP_HOST", "").strip()
-    if not host:
-        logger.warning("SMTP is not configured; seller invitation email was not sent.")
-        return False
-
-    try:
-        port = int(os.getenv("SMTP_PORT", "587"))
-    except ValueError:
-        port = 587
-    username = os.getenv("SMTP_USERNAME", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "")
-    sender = os.getenv("SMTP_FROM", username or "no-reply@hodowo.com").strip()
-    use_tls = os.getenv("SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}
-
-    message = EmailMessage()
-    message["From"] = sender
-    message["To"] = to_email
-    message["Subject"] = f"Join {company_name} on Howdowo Seller Central"
-    message.set_content(
-        f"Hello,\n\n"
-        f"{inviter_name or 'A company administrator'} invited you to join "
-        f"{company_name} on Howdowo Seller Central.\n\n"
-        f"Register at https://app.hodowo.com/seller with this work email "
-        f"({to_email}) and verify the code we send you.\n\n"
-        f"If you were not expecting this invitation, ignore this email.\n"
+    return send_email(
+        to_email,
+        f"Join {company_name} on Howdowo Seller Central",
+        (
+            f"Hello,\n\n"
+            f"{inviter_name or 'A company administrator'} invited you to join "
+            f"{company_name} on Howdowo Seller Central.\n\n"
+            f"Register at https://app.hodowo.com/seller with this work email "
+            f"({to_email}) and verify the code we send you.\n\n"
+            f"If you were not expecting this invitation, ignore this email.\n"
+        ),
     )
-
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=10) as smtp:
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(host, port, timeout=10) as smtp:
-                if use_tls:
-                    smtp.starttls()
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-        return True
-    except Exception as exc:  # noqa: BLE001 - mail failure must not crash the invite
-        logger.warning("Could not send seller invitation email: %s", exc)
-        return False
 
 
 # ---------------------------------------------------------------------------

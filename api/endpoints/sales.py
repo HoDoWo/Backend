@@ -5,6 +5,8 @@ from typing import Any, Literal
 import fastapi
 from fastapi import responses
 
+import carrier_gateway
+import config
 import sales_service
 import shipping
 from endpoints.checkout import _run, _uid
@@ -14,15 +16,18 @@ sales_router = fastapi.APIRouter()
 
 @sales_router.get("/api/marketplace/shipping/options", response_model=dict)
 async def shipping_options() -> dict[str, Any]:
-    """Parcel sizes for the sell form and the test carriers with their prices."""
+    """Parcel sizes and the carriers of the configured mode (mock or real test APIs)."""
+    settings = config.get_carrier_settings()
     return {
         "parcel_sizes": [{"id": size, **shipping.PARCEL_SIZES[size]} for size in shipping.SIZE_ORDER],
         "carriers": [
             {"id": carrier_id, "name": carrier["name"], "service": carrier["service"], "prices": carrier["prices"],
              "days": list(carrier["days"])}
-            for carrier_id, carrier in shipping.CARRIERS.items()
+            for carrier_id, carrier in shipping.active_carriers().items()
         ],
-        "test": True,
+        "mode": settings.mode,
+        "providers": carrier_gateway.provider_status(),
+        "test": settings.mode != "live",
     }
 
 
@@ -62,14 +67,18 @@ async def mark_handed_over(order_id: str, request: fastapi.Request) -> dict[str,
 
 @sales_router.get("/api/marketplace/sales/{order_id}/label.{file_format}")
 async def shipping_label(order_id: str, file_format: Literal["png", "pdf"], request: fastapi.Request):
-    """The label to print (pdf) or to show in the app (png). Only the seller gets it."""
-    content = _run(sales_service.label, _uid(request), order_id, file_format)
-    media_type = "application/pdf" if file_format == "pdf" else "image/png"
+    """The label to print (pdf) or to show in the app (png). Only the seller gets it.
+
+    A real carrier label is always the PDF returned by Correos/GLS/SEUR, even
+    when the caller asked for the PNG preview.
+    """
+    content, media_type = _run(sales_service.label, _uid(request), order_id, file_format)
+    extension = "pdf" if media_type == "application/pdf" else "png"
     return responses.Response(
         content,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'inline; filename="label-{order_id[:12]}.{file_format}"',
+            "Content-Disposition": f'inline; filename="label-{order_id[:12]}.{extension}"',
             "Cache-Control": "private, no-store",
         },
     )

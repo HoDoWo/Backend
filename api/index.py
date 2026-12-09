@@ -24,6 +24,7 @@ from endpoints import (  # noqa: E402
     checkout,
     chat_stream,
     conversations,
+    energy,
     environmental_tip,
     forum,
     guide_locate,
@@ -64,6 +65,7 @@ app.include_router(environmental_tip.environmental_tip_router)
 app.include_router(marketplace.marketplace_router)
 app.include_router(checkout.checkout_router)
 app.include_router(sales.sales_router)
+app.include_router(energy.energy_router)
 app.include_router(payouts.payouts_router)
 app.include_router(cart.cart_router)
 app.include_router(forum.forum_router)

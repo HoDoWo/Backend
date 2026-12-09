@@ -40,6 +40,9 @@ Local pickup (`pickup`) stays free.
 | `GET /api/marketplace/sales[/{id}]` | the seller's paid sales, with the shipment (recipient name only, never the address) |
 | `POST /api/marketplace/sales/{id}/ship` | the seller dropped the parcel off: tracking starts |
 | `GET /api/marketplace/sales/{id}/label.png` / `.pdf` | the label, seller only (4×6 in, Code 128 barcode, carrier colour) |
+| `GET /api/marketplace/orders[/{id}]` | `pickup`: the buyer's collection code and QR (see below) |
+| `POST /api/marketplace/shipping/collect` | `{"order_id", "code"}`: the test pickup point scans the QR or types the code |
+| `POST /api/marketplace/sales/{id}/handed-over` | `{"code"}`: local pickup, the seller types the buyer's code or scans its QR |
 
 ## Tracking
 
@@ -48,8 +51,32 @@ locker) or `out_for_delivery` (home) → `delivered`.
 
 After the drop-off each step takes `SHIPPING_TEST_STEP_SECONDS` (default 120 s), so a whole
 delivery can be shown in a demo. The status is computed when the order is read; nothing runs
-in the background.
+in the background. At a pickup point or locker the parcel stays `ready_for_pickup` until the
+buyer collects it with the code: only then it is `delivered` (and the seller's money available).
+
+## Collection code and QR (`pickup_codes.py`)
+
+Like a locker or a Vinted pickup point, the parcel is given only to whoever shows the code.
+
+- Every order with a test pickup point, a locker or a local pickup gets a random 6-digit
+  `pickup_code` when it is created (older orders get one the first time the buyer opens them).
+  It is stored in the order, which only the buyer can read (Firestore rules), and never in the
+  seller's view.
+- The buyer's order has `pickup`: `{"kind": "point" | "local", "state": "waiting" | "ready" |
+  "collected", "code", "qr"}`. `code` and `qr` are set only while `state` is `ready`: at the
+  point when the parcel is `ready_for_pickup`, for a local pickup from the payment until the
+  hand-over. The QR contains `HODOWO-PICKUP:<order_id>:<code>`.
+- **Pickup point / locker**: `POST /api/marketplace/shipping/collect` is the test terminal of
+  the point. Any signed-in user can call it, but only the right code opens the parcel; it
+  answers only the order id and the new status. `409` when the parcel is not there yet or was
+  already collected, `404` for home delivery.
+- **Local pickup**: the seller marks the item as handed over only with the buyer's code, so the
+  money cannot be released without meeting the buyer.
+- A typed code may contain spaces; a scanned QR works too. Five wrong codes answer `429
+  {"reason": "pickup_code_locked"}` for 15 minutes; each wrong one answers `422 {"reason":
+  "wrong_pickup_code", "attempts_left"}`.
+- Real carriers (Correos, GLS, SEUR sandbox) use their own codes and tracking: none of this applies to them.
 
 ## Tests
 
-`tests/test_shipping.py`, `tests/test_cart_delivery.py`.
+`tests/test_shipping.py`, `tests/test_cart_delivery.py`, `tests/test_pickup_codes.py`.

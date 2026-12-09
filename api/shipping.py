@@ -9,6 +9,8 @@ Everything is simulated. The carriers are fictional HoDoWo test services, no
 real carrier is booked, and after the seller drops the parcel off the tracking
 moves on by itself every ``step`` (two minutes by default, see
 ``SHIPPING_TEST_STEP_SECONDS``), so a whole delivery can be shown in a demo.
+At a pickup point or locker the last step waits for the buyer's collection
+code (pickup_codes.py).
 """
 
 from __future__ import annotations
@@ -295,9 +297,14 @@ def tracking_events(shipment: dict[str, Any], paid_at: int | None, now: int) -> 
         return events
     step = step_ms()
     arrived = READY_FOR_PICKUP if shipment.get("service") in (PICKUP_POINT, LOCKER) else OUT_FOR_DELIVERY
+    delivered_at = shipped_at + 3 * step
+    if arrived == READY_FOR_PICKUP and not shipment.get("provider"):
+        # At a pickup point or locker the parcel is delivered only when the buyer
+        # collects it with the code (pickup_codes.collect), not after a timer.
+        delivered_at = shipment.get("collected_at")
     for code, at in ((DROPPED_OFF, shipped_at), (IN_TRANSIT, shipped_at + step),
-                     (arrived, shipped_at + 2 * step), (DELIVERED, shipped_at + 3 * step)):
-        if at <= now:
+                     (arrived, shipped_at + 2 * step), (DELIVERED, delivered_at)):
+        if at is not None and at <= now:
             events.append({"code": code, "at": at})
     return events
 

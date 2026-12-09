@@ -112,10 +112,11 @@ Missing or invalid values fail fast with a clear message from `api/config.py`.
 | `GET` | `/api/marketplace/sales` | Bearer JWT | The seller's paid sales with the shipment (recipient name only) |
 | `GET` | `/api/marketplace/sales/{order_id}` | Bearer JWT | One sale of the seller |
 | `POST` | `/api/marketplace/sales/{order_id}/ship` | Bearer JWT | The seller dropped the parcel off: tracking starts |
-| `POST` | `/api/marketplace/sales/{order_id}/handed-over` | Bearer JWT | Local pickup handed over to the buyer |
+| `POST` | `/api/marketplace/sales/{order_id}/handed-over` | Bearer JWT | `{"code"}`: local pickup handed over, with the buyer's collection code or QR |
+| `POST` | `/api/marketplace/shipping/collect` | Bearer JWT | `{"order_id", "code"}`: test pickup point terminal; the buyer's code or QR releases the parcel |
 | `GET` | `/api/marketplace/sales/{order_id}/label.png` / `.pdf` | Bearer JWT | Shipping label, seller only |
 | `GET` | `/api/payouts` | Bearer JWT | Available, pending and withdrawn balance and the masked payout IBAN ([docs/payouts.md](docs/payouts.md)) |
-| `PUT` / `DELETE` | `/api/payouts/method` | Bearer JWT | Saves (`{"holder", "iban"}`, IBAN checked) or removes the payout method |
+| `PUT` / `DELETE` | `/api/payouts/method` | Bearer JWT | Saves (`{"holder", "iban"}`: IBAN checked, holder must match the account name) or removes the payout method |
 | `POST` | `/api/payouts/withdraw` | Bearer JWT | Simulated withdrawal of the whole available balance |
 | `GET` | `/api/energy/off-peak?country=ES\|IT` | Bearer JWT | Off-peak band now, next cheap window and appliance advice ([docs/off-peak.md](docs/off-peak.md)) |
 

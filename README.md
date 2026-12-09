@@ -84,11 +84,11 @@ Missing or invalid values fail fast with a clear message from `api/config.py`.
 Seller sign-up is layered so that both the person and the company are real:
 
 1. **Email code** proves the person controls the work mailbox named in the registration.
-2. **VAT/VIES** checks that the legal entity exists (non-EU numbers are reported as unsupported, not invalid).
-3. **DNS TXT** (`_hodowo-challenge.<domain>` = `hodowo-verify=<token>`) proves control of the email domain.
-4. **Admin approval** (company administrator, or a platform administrator for new companies) authorises the account.
+2. **VAT/VIES** checks that the EU legal entity exists (non-EU numbers are reported as unsupported, not invalid).
+3. **GLEIF** looks the legal name up in the Global Legal Entity Identifier registry. A single active, issued LEI whose legal name and country match confirms the company automatically; the optional LEI field on the form makes this exact.
+4. **Admin approval** authorises the account: an existing company administrator for colleagues, or a platform administrator when GLEIF cannot confirm the company.
 
-A company that cannot publish DNS — for example a university subdomain such as `alumnes.udl.cat`, where only central IT controls the zone — can call `POST /api/sellers/companies/{id}/review-request` with the pending token and a reason. The registration moves to `pending_review` and appears in Seller Central for a platform administrator listed in `HODOWO_PLATFORM_ADMIN_EMAILS`, who can approve (`/companies/{id}/review/approve`) or reject (`/companies/{id}/review/reject`) it after checking the legal details. A DNS failure by itself never marks the request rejected: it explains the expected record and lets the seller escalate to manual review.
+Registrations that GLEIF cannot match (for example companies without an LEI, or a university subdomain such as `alumnes.udl.cat`) move to `pending_review`. They appear in Seller Central for a platform administrator listed in `HODOWO_PLATFORM_ADMIN_EMAILS`, who can approve (`/companies/{id}/review/approve`) or reject (`/companies/{id}/review/reject`) after checking the legal details. A failed lookup never rejects the seller automatically.
 
 ## Endpoints
 

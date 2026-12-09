@@ -34,6 +34,19 @@ def isolated_state(monkeypatch):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.delenv("VERCEL_ENV", raising=False)
+
+    async def no_gleif_match(*_args, **_kwargs):
+        return {
+            "source": "gleif",
+            "found": False,
+            "match": None,
+            "candidates": [],
+            "message": "No GLEIF entity matched this legal name.",
+        }
+
+    # Never hit the real GLEIF API from tests. Individual tests override this.
+    monkeypatch.setattr(seller_auth, "lookup_gleif_entity", no_gleif_match)
+
     original_companies = copy.deepcopy(sellers._registered_companies)
     original_sellers = copy.deepcopy(sellers._registered_sellers)
     sellers._registration_challenges.clear()
@@ -173,44 +186,50 @@ def test_wrong_code_is_counted_and_does_not_create_seller():
     assert not sellers._find_seller_by_email("new.colleague@bsh-distribution.de")
 
 
-def test_new_company_activates_after_dns_txt_verification(monkeypatch):
+def test_new_company_activates_after_gleif_verification(monkeypatch):
     async def fake_vat(_vat_id: str) -> dict:
         return {"supported": True, "valid": True, "country": "DE", "vat_number": "123456789"}
 
-    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    async def fake_gleif(legal_name: str, country: str = "", lei: str = "") -> dict:
+        return {
+            "source": "gleif",
+            "query": legal_name,
+            "country": country,
+            "found": True,
+            "match": {
+                "lei": "529900T8BM49AURSDO55",
+                "legal_name": legal_name,
+                "country": country or "DE",
+                "entity_status": "ACTIVE",
+                "registration_status": "ISSUED",
+            },
+            "candidates": [],
+            "message": "Legal entity found and active in the GLEIF registry.",
+        }
 
-    started = start("founder@newco-parts.com", company_name="NewCo Parts")
-    assert started["verification_path"] == "domain_verification"
+    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    monkeypatch.setattr(seller_auth, "lookup_gleif_entity", fake_gleif)
+
+    started = start(
+        "founder@newco-parts.com",
+        company_name="NewCo Parts",
+        lei="529900T8BM49AURSDO55",
+    )
+    assert started["verification_path"] == "gleif_verification"
 
     response = verify(started)
     assert response.status_code == 201, response.text
     body = response.json()
-    assert body["status"] == "pending_domain"
-    verification = body["verification"]
-    assert verification["company_status"] == "pending_domain"
-    assert verification["record_name"].startswith("_hodowo-challenge.")
-    assert verification["record_value"].startswith("hodowo-verify=")
+    assert body["status"] == "active"
+    assert body["company"]["status"] == "verified"
+    assert body["verification"]["gleif"]["found"] is True
+    assert body["verification"]["gleif"]["match"]["lei"] == "529900T8BM49AURSDO55"
 
-    company_id = verification["company_id"]
+    company_id = body["company"]["id"]
     company = sellers._registered_companies[company_id]
-    assert company["verified"] is False
-
-    # The record is not published yet: verification must fail without activating.
-    missing = client.post(
-        f"/api/sellers/companies/{company_id}/domain/check",
-        json={"domain": "newco-parts.com", "token": verification["token"]},
-    )
-    assert missing.status_code == 422
-    assert sellers._registered_companies[company_id]["status"] == "pending_domain"
-
-    monkeypatch.setattr(seller_auth, "verify_domain_txt", lambda domain, token: True)
-    checked = client.post(
-        f"/api/sellers/companies/{company_id}/domain/check",
-        json={"domain": "newco-parts.com", "token": verification["token"]},
-    )
-    assert checked.status_code == 200, checked.text
-    assert checked.json()["company"]["status"] == "verified"
-    assert checked.json()["activated_sellers"][0]["status"] == "active"
+    assert company["verified"] is True
+    assert company["verification_method"] == "gleif"
+    assert company["domains"] == ["newco-parts.com"]
 
     login = client.post(
         "/api/sellers/login",
@@ -224,23 +243,34 @@ def test_invalid_vat_keeps_new_company_in_manual_review(monkeypatch):
     async def invalid_vat(_vat_id: str) -> dict:
         return {"supported": True, "valid": False, "country": "DE"}
 
+    async def matching_gleif(legal_name: str, country: str = "", lei: str = "") -> dict:
+        return {
+            "source": "gleif",
+            "found": True,
+            "match": {
+                "lei": "529900T8BM49AURSDO55",
+                "legal_name": legal_name,
+                "country": "DE",
+                "entity_status": "ACTIVE",
+                "registration_status": "ISSUED",
+            },
+            "candidates": [],
+            "message": "found",
+        }
+
     monkeypatch.setattr(seller_auth, "validate_vat", invalid_vat)
+    monkeypatch.setattr(seller_auth, "lookup_gleif_entity", matching_gleif)
 
     started = start("founder@bad-vat-parts.com", company_name="Bad VAT Parts")
     response = verify(started)
     assert response.status_code == 201, response.text
     body = response.json()
+    assert body["status"] == "pending_review"
     assert body["verification"]["company_status"] == "pending_review"
 
-    company_id = body["verification"]["company_id"]
-    monkeypatch.setattr(seller_auth, "verify_domain_txt", lambda domain, token: True)
-    checked = client.post(
-        f"/api/sellers/companies/{company_id}/domain/check",
-        json={"domain": "bad-vat-parts.com", "token": body["verification"]["token"]},
-    )
-    assert checked.status_code == 200, checked.text
-    assert checked.json()["company"]["status"] == "pending_review"
-    assert checked.json()["activated_sellers"] == []
+    company_id = body["company"]["id"]
+    assert sellers._registered_companies[company_id]["status"] == "pending_review"
+    assert sellers._registered_companies[company_id]["verified"] is False
 
 
 def test_private_seller_endpoints_require_a_token_and_scope_company():
@@ -291,7 +321,7 @@ def test_password_hashes_are_salted_and_legacy_plaintext_still_logs_in():
     assert "password" not in stored
 
 
-def test_pending_seller_can_resume_domain_verification(monkeypatch):
+def test_pending_seller_can_resume_verification(monkeypatch):
     async def fake_vat(_vat_id: str) -> dict:
         return {"supported": True, "valid": True, "country": "DE"}
 
@@ -299,6 +329,7 @@ def test_pending_seller_can_resume_domain_verification(monkeypatch):
     started = start("founder@resume-parts.com", company_name="Resume Parts")
     response = verify(started)
     assert response.status_code == 201, response.text
+    assert response.json()["status"] == "pending_review"
 
     resumed = client.post(
         "/api/sellers/register/resume",
@@ -306,9 +337,8 @@ def test_pending_seller_can_resume_domain_verification(monkeypatch):
     )
     assert resumed.status_code == 200, resumed.text
     body = resumed.json()
-    assert body["status"] == "pending_domain"
-    assert body["verification"]["token"] == response.json()["verification"]["token"]
-    assert body["verification"]["record_name"].startswith("_hodowo-challenge.")
+    assert body["status"] == "pending_review"
+    assert "manual review" in body["verification"]["message"].lower()
 
     wrong = client.post(
         "/api/sellers/register/resume",
@@ -447,7 +477,7 @@ def _register_plain_seller() -> dict[str, str]:
     return {"Authorization": f"Bearer {seller_auth.create_seller_token(plain)}"}
 
 
-def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
+def test_university_subdomain_without_gleif_match_goes_to_platform_review(monkeypatch):
     async def fake_vat(_vat_id: str) -> dict:
         return {"supported": True, "valid": True, "country": "ES", "vat_number": "12345678Z"}
 
@@ -457,25 +487,17 @@ def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
     started = start(
         "student@alumnes.udl.cat", company_name="Universitat de Lleida"
     )
-    assert started["verification_path"] == "domain_verification"
+    assert started["verification_path"] == "gleif_verification"
 
     body = verify(started).json()
-    assert body["status"] == "pending_domain"
+    assert body["status"] == "pending_review"
     info = body["verification"]
     company_id = info["company_id"]
-    domain = info["domain"]
-    assert domain == "alumnes.udl.cat"
-
-    # A wrong token can never escalate someone else's pending company.
-    wrong = client.post(
-        f"/api/sellers/companies/{company_id}/review-request",
-        json={
-            "domain": domain,
-            "token": "wrong-token-123",
-            "reason": "Central IT controls the university DNS zone.",
-        },
+    assert info["domain"] == "alumnes.udl.cat"
+    assert info["gleif"]["found"] is False
+    assert (
+        sellers._registered_companies[company_id]["status"] == "pending_review"
     )
-    assert wrong.status_code == 403
 
     # A regular seller is not allowed to see or decide platform reviews.
     assert (
@@ -486,24 +508,6 @@ def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
         == 403
     )
 
-    requested = client.post(
-        f"/api/sellers/companies/{company_id}/review-request",
-        json={
-            "domain": domain,
-            "token": info["token"],
-            "reason": "This is a university subdomain; central IT controls DNS.",
-        },
-    )
-    assert requested.status_code == 200, requested.text
-    assert requested.json()["company"]["status"] == "pending_review"
-    assert (
-        sellers._registered_companies[company_id]["review"]["status"] == "pending"
-    )
-    assert (
-        sellers._registered_sellers["student@alumnes.udl.cat"]["status"]
-        == "pending_review"
-    )
-
     pending = client.get(
         "/api/sellers/companies/pending-review", headers=admin_headers()
     )
@@ -511,11 +515,12 @@ def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
     listed = {row["id"]: row for row in pending.json()["companies"]}
     assert company_id in listed
     assert listed[company_id]["contacts"][0]["email"] == "student@alumnes.udl.cat"
+    assert listed[company_id]["gleif_found"] is False
 
     approved = client.post(
         f"/api/sellers/companies/{company_id}/review/approve",
         headers=admin_headers(),
-        json={"note": "Registry and domain ownership checked manually."},
+        json={"note": "Registry and company details checked manually."},
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["company"]["status"] == "verified"
@@ -524,7 +529,6 @@ def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
         sellers._registered_companies[company_id]["verification_method"]
         == "manual_review"
     )
-    # The verified domain becomes part of the company allowlist.
     assert "alumnes.udl.cat" in sellers._registered_companies[company_id]["domains"]
 
     login = client.post(
@@ -545,17 +549,7 @@ def test_platform_admin_can_reject_a_company(monkeypatch):
     started = start("founder@reject-me-parts.com", company_name="Reject Me Parts")
     body = verify(started).json()
     company_id = body["verification"]["company_id"]
-    info = body["verification"]
-
-    requested = client.post(
-        f"/api/sellers/companies/{company_id}/review-request",
-        json={
-            "domain": info["domain"],
-            "token": info["token"],
-            "reason": "Please review this company manually.",
-        },
-    )
-    assert requested.status_code == 200, requested.text
+    assert body["status"] == "pending_review"
 
     rejected = client.post(
         f"/api/sellers/companies/{company_id}/review/reject",
@@ -571,4 +565,16 @@ def test_platform_admin_can_reject_a_company(monkeypatch):
         json={"email": "founder@reject-me-parts.com", "password": "S3curePassword!"},
     )
     assert login.status_code == 403
+
+
+def test_gleif_name_matching_ignores_legal_suffixes():
+    assert seller_auth.company_name_tokens("Acme Parts GmbH") == {"acme", "parts"}
+    assert seller_auth.company_name_tokens("Siemens Aktiengesellschaft") == {"siemens"}
+    assert (
+        seller_auth._gleif_name_score({"acme", "parts"}, {"acme", "parts"}) == 1.0
+    )
+    assert (
+        seller_auth._gleif_name_score({"siemens"}, {"siemens", "healthineers"})
+        < 0.8
+    )
 

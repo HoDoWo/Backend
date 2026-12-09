@@ -8,7 +8,7 @@ stay focused on business rules:
 * signed seller session tokens,
 * corporate email/domain policy,
 * one-time-code email delivery,
-* DNS TXT domain-control checks,
+* GLEIF legal-entity checks,
 * EU VAT validation through VIES.
 """
 
@@ -24,6 +24,7 @@ import secrets
 import smtplib
 from email.message import EmailMessage
 from typing import Any
+from urllib.parse import quote
 
 import fastapi
 import httpx
@@ -95,8 +96,6 @@ EU_VAT_COUNTRIES = frozenset(
     }
 )
 
-_DOMAIN_TXT_PREFIX = "_hodowo-challenge"
-
 
 # ---------------------------------------------------------------------------
 # Email and company-domain policy
@@ -151,10 +150,6 @@ def domain_matches(email_domain_value: str, allowed_domain: str) -> bool:
 
 def domain_in_list(email_domain_value: str, allowed_domains: list[str] | set[str]) -> bool:
     return any(domain_matches(email_domain_value, allowed) for allowed in allowed_domains)
-
-
-def verification_record_name(domain: str) -> str:
-    return f"{_DOMAIN_TXT_PREFIX}.{normalize_domain(domain)}"
 
 
 # ---------------------------------------------------------------------------
@@ -450,37 +445,203 @@ def send_invitation_email(to_email: str, company_name: str, inviter_name: str) -
 
 
 # ---------------------------------------------------------------------------
-# Domain control (DNS TXT)
+# Legal entity verification (GLEIF)
 # ---------------------------------------------------------------------------
 
+GLEIF_API_BASE = "https://api.gleif.org/api/v1"
+GLEIF_TIMEOUT_SECONDS = 8.0
 
-def lookup_txt_records(name: str) -> list[str]:
-    """Return TXT records for a name, or an empty list when DNS is unavailable."""
+# Legal-form and generic tokens that do not help identify a specific company.
+_COMPANY_NAME_STOPWORDS = frozenset(
+    {
+        "ab", "ag", "aktiengesellschaft", "aps", "as", "bhd", "bv", "co",
+        "company", "corp", "corporation", "gmbh", "group", "holding", "inc",
+        "incorporated", "kg", "kft", "limited", "llc", "ltd", "nv", "ohg",
+        "oy", "plc", "pty", "sa", "sas", "sarl", "sl", "spa", "srl", "the",
+        "ug",
+    }
+)
+
+
+def company_name_tokens(name: str) -> set[str]:
+    """Return the meaningful words of a legal name (no legal suffixes)."""
+    normalized = re.sub(r"[^a-z0-9]+", " ", (name or "").lower())
+    tokens = {
+        token
+        for token in normalized.split()
+        if token and token not in _COMPANY_NAME_STOPWORDS
+    }
+    return tokens or {token for token in normalized.split() if token}
+
+
+def _gleif_queries(legal_name: str) -> list[str]:
+    """Progressively shorter prefixes, because GLEIF matches names by prefix."""
+    words = (legal_name or "").split()
+    queries: list[str] = []
+    for size in (len(words), 3, 2, 1):
+        if size <= 0 or size > len(words):
+            continue
+        candidate = " ".join(words[:size]).strip()
+        if len(candidate) >= 3 and candidate not in queries:
+            queries.append(candidate)
+    return queries
+
+
+def _gleif_record(record: dict[str, Any]) -> dict[str, Any]:
+    attributes = record.get("attributes") or {}
+    entity = attributes.get("entity") or {}
+    registration = attributes.get("registration") or {}
+    legal_name = entity.get("legalName") or {}
+    address = entity.get("legalAddress") or {}
+    return {
+        "lei": str(attributes.get("lei") or record.get("id") or ""),
+        "legal_name": str(legal_name.get("name") or "").strip(),
+        "country": str(address.get("country") or "").upper(),
+        "city": str(address.get("city") or "").strip(),
+        "entity_status": str(entity.get("status") or "").upper(),
+        "registration_status": str(registration.get("status") or "").upper(),
+        "registered_at": registration.get("initialRegistrationDate"),
+        "last_updated_at": registration.get("lastUpdateDate"),
+    }
+
+
+def _gleif_name_score(requested: set[str], candidate: set[str]) -> float:
+    if not requested or not candidate:
+        return 0.0
+    if requested == candidate:
+        return 1.0
+    return len(requested & candidate) / len(requested | candidate)
+
+
+async def lookup_gleif_entity(
+    legal_name: str, country: str = "", lei: str = ""
+) -> dict[str, Any]:
+    """Look a company up in the GLEIF LEI registry.
+
+    ``found`` is ``True`` when an active, issued LEI has a legal name that
+    matches, ``False`` when the registry answered but nothing matched, and
+    ``None`` when GLEIF is unavailable, so callers can send the registration to
+    manual review instead of rejecting it.
+    """
+    query = (legal_name or "").strip()
+    country = (country or "").strip().upper()
+    result: dict[str, Any] = {
+        "source": "gleif",
+        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "query": query,
+        "lei_query": (lei or "").strip().upper(),
+        "country": country,
+        "found": None,
+        "match": None,
+        "candidates": [],
+        "message": "",
+    }
+    if not query and not result["lei_query"]:
+        result["message"] = "No legal name or LEI supplied."
+        return result
+
     try:
-        import dns.resolver  # type: ignore[import-not-found]
-    except Exception:
-        logger.warning("dnspython is not installed; DNS verification cannot run.")
-        return []
+        async with httpx.AsyncClient(timeout=GLEIF_TIMEOUT_SECONDS) as client:
+            records: dict[str, dict[str, Any]] = {}
+            if result["lei_query"]:
+                response = await client.get(
+                    f"{GLEIF_API_BASE}/lei-records/{quote(result['lei_query'])}",
+                    headers={"Accept": "application/vnd.api+json"},
+                )
+                if response.status_code == 200:
+                    payload = response.json()
+                    if isinstance(payload.get("data"), dict):
+                        record = _gleif_record(payload["data"])
+                        if record["lei"]:
+                            records[record["lei"]] = record
+            else:
+                requested = company_name_tokens(query)
+                for candidate_query in _gleif_queries(query):
+                    response = await client.get(
+                        f"{GLEIF_API_BASE}/lei-records",
+                        params={
+                            "filter[entity.legalName]": candidate_query,
+                            "page[size]": 5,
+                        },
+                        headers={"Accept": "application/vnd.api+json"},
+                    )
+                    if response.status_code != 200:
+                        continue
+                    for item in response.json().get("data", []):
+                        record = _gleif_record(item)
+                        if not record["lei"] or record["lei"] in records:
+                            continue
+                        record["match_score"] = round(
+                            _gleif_name_score(
+                                requested, company_name_tokens(record["legal_name"])
+                            ),
+                            3,
+                        )
+                        records[record["lei"]] = record
+                    if any(
+                        record.get("match_score", 0) >= 0.99
+                        for record in records.values()
+                    ):
+                        break
+    except Exception as exc:  # noqa: BLE001 - GLEIF outages must not crash signup
+        logger.warning("GLEIF lookup failed: %s", exc)
+        result["error"] = "The GLEIF registry is temporarily unavailable."
+        result["message"] = (
+            "We could not reach the GLEIF registry. The company will be reviewed manually."
+        )
+        return result
 
-    try:
-        answers = dns.resolver.resolve(name, "TXT", lifetime=6)
-    except Exception:
-        return []
+    candidates = list(records.values())
+    for record in candidates:
+        record["active"] = (
+            record["registration_status"] == "ISSUED"
+            and record["entity_status"] == "ACTIVE"
+        )
+        record.setdefault(
+            "match_score",
+            round(
+                _gleif_name_score(
+                    company_name_tokens(query),
+                    company_name_tokens(record["legal_name"]),
+                ),
+                3,
+            ),
+        )
+    candidates.sort(
+        key=lambda record: (
+            bool(record.get("active")),
+            bool(country) and record["country"] == country,
+            float(record.get("match_score") or 0),
+        ),
+        reverse=True,
+    )
 
-    records: list[str] = []
-    for answer in answers:
-        strings = getattr(answer, "strings", None)
-        if strings:
-            records.append(b"".join(strings).decode("utf-8", "replace"))
-        else:
-            records.append(str(answer).strip('"'))
-    return records
-
-
-def verify_domain_txt(domain: str, token: str) -> bool:
-    expected = f"hodowo-verify={token}"
-    records = lookup_txt_records(verification_record_name(domain))
-    return any(expected in record for record in records)
+    eligible = [
+        record
+        for record in candidates
+        if record.get("active")
+        and float(record.get("match_score") or 0) >= 0.8
+        and (
+            not country
+            or record["country"] == country
+            or float(record.get("match_score") or 0) >= 0.99
+        )
+    ]
+    result["candidates"] = candidates[:5]
+    if eligible:
+        result["found"] = True
+        result["match"] = eligible[0]
+        result["message"] = "Legal entity found and active in the GLEIF registry."
+    elif candidates:
+        result["found"] = False
+        result["message"] = (
+            "GLEIF returned entities, but none matched this legal name and "
+            "country with an active LEI."
+        )
+    else:
+        result["found"] = False
+        result["message"] = "No GLEIF entity matched this legal name."
+    return result
 
 
 # ---------------------------------------------------------------------------

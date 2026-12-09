@@ -137,8 +137,10 @@ def _company_public(company: dict[str, Any]) -> dict[str, Any]:
     """Company data safe to return to a client (never secrets or invite lists)."""
     hidden = {
         "domain_verification",
+        "gleif_verification",
         "vat_validation",
         "verification",
+        "review",
         "invitations",
         "pending_domains",
     }
@@ -292,7 +294,7 @@ def _all_companies() -> list[dict[str, Any]]:
 
 def _company_review_public(company: dict[str, Any]) -> dict[str, Any]:
     """Company payload for platform administrators, including evidence metadata."""
-    domain_info = company.get("domain_verification") or {}
+    gleif = company.get("gleif_verification") or {}
     review = company.get("review") or {}
     return {
         "id": company.get("id"),
@@ -302,14 +304,16 @@ def _company_review_public(company: dict[str, Any]) -> dict[str, Any]:
         "vat_id": company.get("vat_id"),
         "warehouse_location": company.get("warehouse_location"),
         "status": company.get("status"),
-        "domain": domain_info.get("domain") or (company.get("pending_domains") or [None])[0],
         "domains": company.get("domains", []),
-        "pending_domains": company.get("pending_domains", []),
-        "domain_verified": bool(domain_info.get("verified")),
+        "gleif_verification": gleif,
+        "gleif_found": gleif.get("found"),
+        "lei": (gleif.get("match") or {}).get("lei"),
+        "gleif_name": (gleif.get("match") or {}).get("legal_name"),
+        "gleif_country": (gleif.get("match") or {}).get("country"),
         "vat_validation": company.get("vat_validation") or {},
         "review": review,
         "created_at": company.get("created_at"),
-        "verified_at": company.get("verified_at") or company.get("domain_verified_at"),
+        "verified_at": company.get("verified_at"),
     }
 
 
@@ -1026,6 +1030,9 @@ class SellerRegisterRequest(BaseModel):
     company_name: str = Field(..., min_length=2, max_length=200)
     classification: str = Field(default="oem")
     vat_id: str = Field(..., min_length=3, max_length=50)
+    lei: Optional[str] = Field(
+        None, max_length=20, description="Optional GLEIF LEI for exact company lookup"
+    )
     warehouse_location: str = Field(..., min_length=3, max_length=200)
     phone: str = Field(default="")
     contact_name: str = Field(..., min_length=2, max_length=120)
@@ -1047,22 +1054,11 @@ class SellerResendCodeRequest(BaseModel):
     registration_id: str = Field(..., min_length=8, max_length=200)
 
 
-class CompanyReviewRequest(BaseModel):
-    domain: str = Field(..., min_length=3, max_length=253)
-    token: str = Field(..., min_length=8, max_length=200)
-    reason: str = Field(..., min_length=10, max_length=1000)
-
-
 class CompanyReviewDecisionRequest(BaseModel):
     note: str = Field(default="", max_length=1000)
 
 
-class DomainCheckRequest(BaseModel):
-    domain: str = Field(..., min_length=3, max_length=253)
-    token: str = Field(..., min_length=8, max_length=200)
-
-
-class VatValidationRequest(DomainCheckRequest):
+class VatValidationRequest(BaseModel):
     vat_id: str = Field(..., min_length=3, max_length=50)
 
 
@@ -2388,7 +2384,7 @@ async def start_seller_registration(
 
     Existing company + matching corporate domain -> an admin must approve.
     Existing company + unknown domain           -> manual review.
-    New company                                 -> domain (DNS TXT) verification.
+    New company                                 -> GLEIF + VAT verification.
     """
     email = seller_auth.normalize_email(req.email)
     if not seller_auth.is_corporate_email(email):
@@ -2449,7 +2445,10 @@ async def start_seller_registration(
                 if domain
                 in {
                     seller_auth.normalize_domain(str(d))
-                    for d in c.get("pending_domains", [])
+                    for d in [
+                        *c.get("domains", []),
+                        *c.get("pending_domains", []),
+                    ]
                 }
                 and str(c.get("status") or "") in {"pending_domain", "pending_review"}
             ),
@@ -2464,8 +2463,8 @@ async def start_seller_registration(
                     "contact support."
                 ),
             )
-        intended_status = "pending_domain"
-        verification_path = "domain_verification"
+        intended_status = "pending_review"
+        verification_path = "gleif_verification"
     else:
         invited = any(
             seller_auth.normalize_email(str(invite.get("email") or "")) == email
@@ -2499,6 +2498,7 @@ async def start_seller_registration(
             "company_name": req.company_name.strip(),
             "classification": req.classification,
             "vat_id": req.vat_id.strip(),
+            "lei": (req.lei or "").strip().upper(),
             "warehouse_location": req.warehouse_location.strip(),
             "phone": req.phone.strip(),
             "contact_name": req.contact_name.strip(),
@@ -2573,15 +2573,19 @@ async def verify_seller_registration(
     company = _get_company(company_id) if company_id else None
     is_new_company = company is None
     domain = str(challenge.get("domain") or seller_auth.email_domain(email))
-    vat_validation = (
-        await seller_auth.validate_vat(str(payload.get("vat_id") or ""))
-        if is_new_company
-        else {}
-    )
+    vat_validation: dict[str, Any] = {}
+    gleif_validation: dict[str, Any] = {}
 
     if is_new_company:
         company_id = f"comp-{uuid.uuid4().hex[:8]}"
         legal_name = str(payload.get("company_name") or "").strip()
+        vat_id = str(payload.get("vat_id") or "").strip()
+        vat_validation = await seller_auth.validate_vat(vat_id)
+        gleif_validation = await seller_auth.lookup_gleif_entity(
+            legal_name,
+            country=seller_auth.vat_country(vat_id),
+            lei=str(payload.get("lei") or ""),
+        )
         first_word = legal_name.split()[0] if legal_name.split() else legal_name
         classification = str(payload.get("classification") or "oem")
         classification_labels = {
@@ -2590,8 +2594,10 @@ async def verify_seller_registration(
             "refurb": "Authorized Refurbisher (Certified Grade-A)",
             "aftermarket": "Aftermarket Precision Fabricator",
         }
-        domain_token = secrets.token_urlsafe(18)
-        company_status = "pending_review" if vat_validation.get("valid") is False else "pending_domain"
+        company_verified = (
+            vat_validation.get("valid") is not False
+            and gleif_validation.get("found") is True
+        )
         company = {
             "id": company_id,
             "legal_name": legal_name,
@@ -2601,23 +2607,20 @@ async def verify_seller_registration(
             "classification_label": classification_labels.get(
                 classification, classification
             ),
-            "vat_id": str(payload.get("vat_id") or "").strip(),
+            "vat_id": vat_id,
             "phone": str(payload.get("phone") or "").strip(),
             "warehouse_location": str(payload.get("warehouse_location") or "").strip(),
             "partner_tier": 1 if classification == "oem" else 2,
-            "domains": [],
-            "pending_domains": [domain],
-            "domain_verification": {
-                "domain": domain,
-                "token": domain_token,
-                "record_name": seller_auth.verification_record_name(domain),
-                "record_value": f"hodowo-verify={domain_token}",
-                "verified": False,
-            },
+            "domains": [domain] if domain else [],
+            "gleif_verification": gleif_validation,
             "vat_validation": vat_validation,
-            "status": company_status,
-            "verified": False,
+            "status": "verified" if company_verified else "pending_review",
+            "verified": company_verified,
+            "created_at": _now_iso(),
         }
+        if company_verified:
+            company["verified_at"] = _now_iso()
+            company["verification_method"] = "gleif"
         _save_company(company)
     elif not _company_is_verified(company):
         raise fastapi.HTTPException(
@@ -2625,10 +2628,10 @@ async def verify_seller_registration(
         )
 
     seller_id = str(uuid.uuid4().int)[:8]
-    seller_status = str(
-        challenge.get("intended_status")
-        or ("pending_domain" if is_new_company else "pending_review")
-    )
+    if is_new_company:
+        seller_status = "active" if company.get("status") == "verified" else "pending_review"
+    else:
+        seller_status = str(challenge.get("intended_status") or "pending_review")
     seller = {
         "id": seller_id,
         "company_id": company_id,
@@ -2660,21 +2663,24 @@ async def verify_seller_registration(
         "company_status": company.get("status") if company else None,
     }
     if is_new_company and company is not None:
-        domain_info = company.get("domain_verification") or {}
         verification.update(
             {
                 "company_id": company_id,
                 "domain": domain,
-                "record_name": domain_info.get("record_name"),
-                "record_value": domain_info.get("record_value"),
-                "token": domain_info.get("token"),
+                "gleif": gleif_validation,
                 "vat": vat_validation,
             }
         )
-        verification["message"] = (
-            "Add the DNS TXT record below, then check verification. "
-            "Your account activates automatically once the domain is confirmed."
-        )
+        if company.get("status") == "verified":
+            verification["message"] = (
+                "Your email domain is confirmed and the company was found in the "
+                "GLEIF registry. You can sign in now."
+            )
+        else:
+            verification["message"] = (
+                "Your email is verified, but we could not confirm the company in "
+                "the GLEIF registry. Our partner team will review the legal details."
+            )
     elif seller_status == "pending_admin_approval":
         verification["message"] = (
             "Your email is verified. An existing administrator of the company "
@@ -2751,8 +2757,7 @@ async def resend_seller_verification(
 async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]:
     """Return the pending verification state for a seller who lost the page.
 
-    The password proves ownership of the pending account; the DNS token is a
-    capability the registrant already received during verification.
+    The password proves ownership of the pending account.
     """
     email = seller_auth.normalize_email(req.email)
     seller = _find_seller_by_email(email)
@@ -2768,28 +2773,12 @@ async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]
         "status": status,
         "company_status": company.get("status") if company else None,
     }
-    if status == "pending_domain" and company:
-        info = company.get("domain_verification") or {}
-        if info and not info.get("verified"):
-            verification.update(
-                {
-                    "company_id": company.get("id"),
-                    "domain": info.get("domain"),
-                    "record_name": info.get("record_name"),
-                    "record_value": info.get("record_value"),
-                    "token": info.get("token"),
-                    "message": (
-                        "Add the DNS TXT record below, then check verification. "
-                        "Your account activates automatically once the domain is confirmed."
-                    ),
-                }
-            )
-    elif status == "pending_admin_approval":
+    if status == "pending_admin_approval":
         verification["message"] = (
             "Your email is verified. An existing administrator of the company "
             "must approve your access before you can sign in."
         )
-    elif status == "pending_review":
+    elif status in {"pending_review", "pending_domain"}:
         verification["message"] = (
             "Your email is verified, but the company needs a manual review "
             "before your account is activated."
@@ -2803,150 +2792,6 @@ async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]
         "seller": _seller_public(seller),
         "company": _company_public(company) if company else None,
         "verification": verification,
-    }
-
-
-@sellers_router.post("/companies/{company_id}/domain/check")
-async def check_company_domain(
-    company_id: str, req: DomainCheckRequest
-) -> dict[str, Any]:
-    """Check the DNS TXT record and activate a new company when it matches."""
-    company = _get_company(company_id)
-    if not company:
-        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
-    domain_info = company.get("domain_verification") or {}
-    domain = seller_auth.normalize_domain(req.domain)
-    expected_token = str(domain_info.get("token") or "")
-    if not expected_token or not secrets.compare_digest(expected_token, req.token):
-        raise fastapi.HTTPException(
-            status_code=403, detail="Invalid domain verification token."
-        )
-    if domain != seller_auth.normalize_domain(str(domain_info.get("domain") or "")):
-        raise fastapi.HTTPException(
-            status_code=400, detail="Domain does not match the pending registration."
-        )
-    if not seller_auth.verify_domain_txt(domain, req.token):
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail={
-                "message": (
-                    "The DNS TXT record was not found yet. DNS changes can take "
-                    "a few minutes to propagate."
-                ),
-                "record_name": seller_auth.verification_record_name(domain),
-                "record_value": f"hodowo-verify={req.token}",
-            },
-        )
-
-    domains = {
-        seller_auth.normalize_domain(str(d))
-        for d in company.get("domains", [])
-        if str(d).strip()
-    }
-    domains.add(domain)
-    company["domains"] = sorted(domains)
-    company["pending_domains"] = [
-        d
-        for d in company.get("pending_domains", [])
-        if seller_auth.normalize_domain(str(d)) != domain
-    ]
-    domain_info["verified"] = True
-    domain_info["verified_at"] = _now_iso()
-    company["domain_verification"] = domain_info
-    company["domain_verified_at"] = _now_iso()
-    review_status = str((company.get("review") or {}).get("status") or "")
-    if (
-        company.get("status") in {"pending_domain", "pending_review"}
-        and review_status != "rejected"
-        and (company.get("vat_validation") or {}).get("valid") is not False
-    ):
-        company["status"] = "verified"
-        company["verified"] = True
-        company["verified_at"] = _now_iso()
-        company["verification_method"] = "dns"
-    if (company.get("vat_validation") or {}).get("valid") is False:
-        company["status"] = "pending_review"
-        company["verified"] = False
-    _save_company(company)
-
-    activated = (
-        _activate_sellers_for_company(company_id, {"pending_domain", "pending_review"})
-        if company.get("status") == "verified"
-        else []
-    )
-    return {
-        "success": True,
-        "company": _company_public(company),
-        "activated_sellers": activated,
-        "requires_login": bool(activated),
-    }
-
-
-@sellers_router.post("/companies/{company_id}/review-request")
-async def request_company_review(
-    company_id: str, req: CompanyReviewRequest
-) -> dict[str, Any]:
-    """Escalate a company that cannot publish DNS to platform manual review.
-
-    The registrant still proves knowledge of the domain token; a platform
-    administrator then checks the company's legal details before activating it.
-    """
-    company = _get_company(company_id)
-    if not company:
-        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
-    if _company_is_verified(company):
-        return {
-            "success": True,
-            "company": _company_public(company),
-            "message": "This company is already verified.",
-        }
-    if str(company.get("status") or "") == "rejected":
-        raise fastapi.HTTPException(
-            status_code=409, detail="This company registration was rejected."
-        )
-
-    domain_info = company.get("domain_verification") or {}
-    domain = seller_auth.normalize_domain(req.domain)
-    expected_token = str(domain_info.get("token") or "")
-    if not expected_token or not secrets.compare_digest(expected_token, req.token):
-        raise fastapi.HTTPException(
-            status_code=403, detail="Invalid domain verification token."
-        )
-    if domain != seller_auth.normalize_domain(str(domain_info.get("domain") or "")):
-        raise fastapi.HTTPException(
-            status_code=400, detail="Domain does not match the pending registration."
-        )
-
-    review = dict(company.get("review") or {})
-    review.update(
-        {
-            "status": "pending",
-            "reason": req.reason.strip(),
-            "domain": domain,
-            "requested_at": _now_iso(),
-        }
-    )
-    company["review"] = review
-    company["status"] = "pending_review"
-    company["verified"] = False
-    _save_company(company)
-
-    for seller in _all_sellers():
-        if (
-            str(seller.get("company_id")) == company_id
-            and str(seller.get("status") or "") == "pending_domain"
-        ):
-            seller["status"] = "pending_review"
-            _save_seller(seller)
-
-    return {
-        "success": True,
-        "company": _company_public(company),
-        "review": review,
-        "message": (
-            "Your company is now in manual review. Our partner team will check "
-            "the legal details and activate the account."
-        ),
     }
 
 
@@ -2998,28 +2843,20 @@ async def approve_company_review(
         )
 
     note = (req.note if req else "").strip()
-    domain_info = dict(company.get("domain_verification") or {})
-    review_domain = seller_auth.normalize_domain(
-        str(domain_info.get("domain") or (company.get("pending_domains") or [""])[0])
-    )
-    if review_domain:
+    legacy_domains = [
+        seller_auth.normalize_domain(str(d))
+        for d in company.get("pending_domains", [])
+        if str(d).strip()
+    ]
+    if legacy_domains:
         domains = {
             seller_auth.normalize_domain(str(d))
             for d in company.get("domains", [])
             if str(d).strip()
         }
-        domains.add(review_domain)
+        domains.update(legacy_domains)
         company["domains"] = sorted(domains)
-        company["pending_domains"] = [
-            d
-            for d in company.get("pending_domains", [])
-            if seller_auth.normalize_domain(str(d)) != review_domain
-        ]
-        domain_info.setdefault("domain", review_domain)
-        domain_info["verified"] = True
-        domain_info["verified_at"] = _now_iso()
-        domain_info["method"] = "manual_review"
-        company["domain_verification"] = domain_info
+        company["pending_domains"] = []
 
     review = dict(company.get("review") or {})
     review.update(
@@ -3098,44 +2935,48 @@ async def reject_company_review(
 async def validate_company_vat(
     company_id: str, req: VatValidationRequest
 ) -> dict[str, Any]:
-    """Re-run VIES validation for a pending company (domain token required)."""
+    """Re-run VIES and GLEIF checks for a company that is still pending."""
     company = _get_company(company_id)
     if not company:
         raise fastapi.HTTPException(status_code=404, detail="Company not found.")
-    domain_info = company.get("domain_verification") or {}
-    if not domain_info or not secrets.compare_digest(
-        str(domain_info.get("token") or ""), req.token
-    ):
+    if str(company.get("status") or "") not in {"pending_review", "pending_domain"}:
         raise fastapi.HTTPException(
-            status_code=403, detail="Invalid domain verification token."
-        )
-    if seller_auth.normalize_domain(req.domain) != seller_auth.normalize_domain(
-        str(domain_info.get("domain") or "")
-    ):
-        raise fastapi.HTTPException(
-            status_code=400, detail="Domain does not match the pending registration."
+            status_code=409, detail="This company is not waiting for verification."
         )
 
     result = await seller_auth.validate_vat(req.vat_id)
+    gleif = await seller_auth.lookup_gleif_entity(
+        str(company.get("legal_name") or ""),
+        country=seller_auth.vat_country(req.vat_id),
+        lei=str((company.get("gleif_verification") or {}).get("lei_query") or ""),
+    )
     company["vat_id"] = req.vat_id.strip()
     company["vat_validation"] = result
-    if result.get("valid") is True:
-        if (company.get("domain_verification") or {}).get("verified"):
-            company["status"] = "verified"
-            company["verified"] = True
-    elif result.get("valid") is False:
+    company["gleif_verification"] = gleif
+    can_verify = (
+        str((company.get("review") or {}).get("status") or "") != "rejected"
+        and result.get("valid") is not False
+        and gleif.get("found") is True
+    )
+    if can_verify:
+        company["status"] = "verified"
+        company["verified"] = True
+        company["verified_at"] = _now_iso()
+        company["verification_method"] = "gleif"
+    else:
         company["status"] = "pending_review"
         company["verified"] = False
     _save_company(company)
 
     activated = (
-        _activate_sellers_for_company(company_id, {"pending_domain"})
+        _activate_sellers_for_company(company_id, {"pending_domain", "pending_review"})
         if company.get("status") == "verified"
         else []
     )
     return {
         "success": True,
         "vat": result,
+        "gleif": gleif,
         "company": _company_public(company),
         "activated_sellers": activated,
         "requires_login": bool(activated),

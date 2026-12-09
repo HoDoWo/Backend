@@ -70,12 +70,24 @@ keys: the repository is public.
 | `HODOWO_ENV` | no | `dev` (default) or `prod` (JSON logs). Set `prod` on real deployments so OTPs are never returned in API responses |
 | `RESEND_API_KEY` / `RESEND_FROM` | no | Resend transactional email for seller OTPs and invitations; preferred over SMTP |
 | `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
+| `HODOWO_PLATFORM_ADMIN_EMAILS` | no | Comma-separated seller emails allowed to approve or reject companies in the Seller Central *Company Reviews* view |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |
 | `STRIPE_CURRENCY` | no | Defaults to `eur` |
 
 Missing or invalid values fail fast with a clear message from `api/config.py`.
+
+### Seller company verification
+
+Seller sign-up is layered so that both the person and the company are real:
+
+1. **Email code** proves the person controls the work mailbox named in the registration.
+2. **VAT/VIES** checks that the legal entity exists (non-EU numbers are reported as unsupported, not invalid).
+3. **DNS TXT** (`_hodowo-challenge.<domain>` = `hodowo-verify=<token>`) proves control of the email domain.
+4. **Admin approval** (company administrator, or a platform administrator for new companies) authorises the account.
+
+A company that cannot publish DNS — for example a university subdomain such as `alumnes.udl.cat`, where only central IT controls the zone — can call `POST /api/sellers/companies/{id}/review-request` with the pending token and a reason. The registration moves to `pending_review` and appears in Seller Central for a platform administrator listed in `HODOWO_PLATFORM_ADMIN_EMAILS`, who can approve (`/companies/{id}/review/approve`) or reject (`/companies/{id}/review/reject`) it after checking the legal details. A DNS failure by itself never marks the request rejected: it explains the expected record and lets the seller escalate to manual review.
 
 ## Endpoints
 

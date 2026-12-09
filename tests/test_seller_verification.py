@@ -424,3 +424,151 @@ def test_resend_rejects_an_unknown_registration():
         json={"registration_id": "does-not-exist-123"},
     )
     assert response.status_code == 404
+
+
+def _platform_admin_env(monkeypatch) -> None:
+    monkeypatch.setenv(
+        "HODOWO_PLATFORM_ADMIN_EMAILS", "marcus.vance@bsh-distribution.de"
+    )
+
+
+def _register_plain_seller() -> dict[str, str]:
+    plain = {
+        "id": "plain-seller-1",
+        "company_id": BOSCH,
+        "full_name": "Plain Colleague",
+        "email": "plain.colleague@bsh-distribution.de",
+        "role": "Parts Specialist",
+        "password_hash": seller_auth.hash_password("Password123!"),
+        "status": "active",
+        "is_admin": False,
+    }
+    sellers._registered_sellers[plain["email"]] = plain
+    return {"Authorization": f"Bearer {seller_auth.create_seller_token(plain)}"}
+
+
+def test_university_subdomain_can_escalate_to_manual_review(monkeypatch):
+    async def fake_vat(_vat_id: str) -> dict:
+        return {"supported": True, "valid": True, "country": "ES", "vat_number": "12345678Z"}
+
+    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    _platform_admin_env(monkeypatch)
+
+    started = start(
+        "student@alumnes.udl.cat", company_name="Universitat de Lleida"
+    )
+    assert started["verification_path"] == "domain_verification"
+
+    body = verify(started).json()
+    assert body["status"] == "pending_domain"
+    info = body["verification"]
+    company_id = info["company_id"]
+    domain = info["domain"]
+    assert domain == "alumnes.udl.cat"
+
+    # A wrong token can never escalate someone else's pending company.
+    wrong = client.post(
+        f"/api/sellers/companies/{company_id}/review-request",
+        json={
+            "domain": domain,
+            "token": "wrong-token-123",
+            "reason": "Central IT controls the university DNS zone.",
+        },
+    )
+    assert wrong.status_code == 403
+
+    # A regular seller is not allowed to see or decide platform reviews.
+    assert (
+        client.get(
+            "/api/sellers/companies/pending-review",
+            headers=_register_plain_seller(),
+        ).status_code
+        == 403
+    )
+
+    requested = client.post(
+        f"/api/sellers/companies/{company_id}/review-request",
+        json={
+            "domain": domain,
+            "token": info["token"],
+            "reason": "This is a university subdomain; central IT controls DNS.",
+        },
+    )
+    assert requested.status_code == 200, requested.text
+    assert requested.json()["company"]["status"] == "pending_review"
+    assert (
+        sellers._registered_companies[company_id]["review"]["status"] == "pending"
+    )
+    assert (
+        sellers._registered_sellers["student@alumnes.udl.cat"]["status"]
+        == "pending_review"
+    )
+
+    pending = client.get(
+        "/api/sellers/companies/pending-review", headers=admin_headers()
+    )
+    assert pending.status_code == 200, pending.text
+    listed = {row["id"]: row for row in pending.json()["companies"]}
+    assert company_id in listed
+    assert listed[company_id]["contacts"][0]["email"] == "student@alumnes.udl.cat"
+
+    approved = client.post(
+        f"/api/sellers/companies/{company_id}/review/approve",
+        headers=admin_headers(),
+        json={"note": "Registry and domain ownership checked manually."},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["company"]["status"] == "verified"
+    assert approved.json()["activated_sellers"][0]["status"] == "active"
+    assert (
+        sellers._registered_companies[company_id]["verification_method"]
+        == "manual_review"
+    )
+    # The verified domain becomes part of the company allowlist.
+    assert "alumnes.udl.cat" in sellers._registered_companies[company_id]["domains"]
+
+    login = client.post(
+        "/api/sellers/login",
+        json={"email": "student@alumnes.udl.cat", "password": "S3curePassword!"},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["seller"]["status"] == "active"
+
+
+def test_platform_admin_can_reject_a_company(monkeypatch):
+    async def fake_vat(_vat_id: str) -> dict:
+        return {"supported": True, "valid": True, "country": "DE", "vat_number": "123456789"}
+
+    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    _platform_admin_env(monkeypatch)
+
+    started = start("founder@reject-me-parts.com", company_name="Reject Me Parts")
+    body = verify(started).json()
+    company_id = body["verification"]["company_id"]
+    info = body["verification"]
+
+    requested = client.post(
+        f"/api/sellers/companies/{company_id}/review-request",
+        json={
+            "domain": info["domain"],
+            "token": info["token"],
+            "reason": "Please review this company manually.",
+        },
+    )
+    assert requested.status_code == 200, requested.text
+
+    rejected = client.post(
+        f"/api/sellers/companies/{company_id}/review/reject",
+        headers=admin_headers(),
+        json={"note": "Could not confirm the legal entity."},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["company"]["status"] == "rejected"
+    assert rejected.json()["rejected_sellers"][0]["status"] == "rejected"
+
+    login = client.post(
+        "/api/sellers/login",
+        json={"email": "founder@reject-me-parts.com", "password": "S3curePassword!"},
+    )
+    assert login.status_code == 403
+

@@ -155,6 +155,7 @@ def _seller_public(seller: dict[str, Any]) -> dict[str, Any]:
         "phone": seller.get("phone", ""),
         "status": seller.get("status", "active"),
         "is_admin": bool(seller.get("is_admin")),
+        "is_platform_admin": bool(seller.get("is_platform_admin")),
     }
 
 
@@ -270,6 +271,48 @@ def _save_seller(seller: dict[str, Any]) -> None:
             pass
 
 
+def _all_companies() -> list[dict[str, Any]]:
+    """Return every known company, merging memory and Firestore."""
+    companies: dict[str, dict[str, Any]] = {
+        str(company.get("id") or company_id): company
+        for company_id, company in _registered_companies.items()
+    }
+    db = _db()
+    if db is not None:
+        try:
+            for snap in db.collection("partners").stream():
+                data = snap.to_dict() or {}
+                company_id = str(data.get("id") or snap.id)
+                data.setdefault("id", company_id)
+                companies[company_id] = data
+        except Exception:
+            pass
+    return list(companies.values())
+
+
+def _company_review_public(company: dict[str, Any]) -> dict[str, Any]:
+    """Company payload for platform administrators, including evidence metadata."""
+    domain_info = company.get("domain_verification") or {}
+    review = company.get("review") or {}
+    return {
+        "id": company.get("id"),
+        "legal_name": company.get("legal_name") or company.get("name"),
+        "classification": company.get("classification"),
+        "classification_label": company.get("classification_label"),
+        "vat_id": company.get("vat_id"),
+        "warehouse_location": company.get("warehouse_location"),
+        "status": company.get("status"),
+        "domain": domain_info.get("domain") or (company.get("pending_domains") or [None])[0],
+        "domains": company.get("domains", []),
+        "pending_domains": company.get("pending_domains", []),
+        "domain_verified": bool(domain_info.get("verified")),
+        "vat_validation": company.get("vat_validation") or {},
+        "review": review,
+        "created_at": company.get("created_at"),
+        "verified_at": company.get("verified_at") or company.get("domain_verified_at"),
+    }
+
+
 def _company_domains(company: dict[str, Any]) -> set[str]:
     """Verified company domains plus domains of its active sellers."""
     domains = {
@@ -291,6 +334,22 @@ def _company_domains(company: dict[str, Any]) -> set[str]:
 
 def _is_admin(seller: dict[str, Any]) -> bool:
     return bool(seller.get("is_admin")) or "admin" in str(seller.get("role") or "").lower()
+
+
+def _platform_admin_emails() -> set[str]:
+    raw = os.getenv("HODOWO_PLATFORM_ADMIN_EMAILS", "")
+    return {
+        seller_auth.normalize_email(email)
+        for email in raw.split(",")
+        if email.strip()
+    }
+
+
+def _is_platform_admin(seller: dict[str, Any]) -> bool:
+    if seller.get("is_platform_admin"):
+        return True
+    email = seller_auth.normalize_email(str(seller.get("email") or ""))
+    return bool(email) and email in _platform_admin_emails()
 
 
 def _seller_session(request: fastapi.Request) -> dict[str, Any]:
@@ -343,6 +402,16 @@ def _require_admin(request: fastapi.Request) -> dict[str, Any]:
         raise fastapi.HTTPException(
             status_code=403,
             detail="Only company administrators can perform this action.",
+        )
+    return seller
+
+
+def _require_platform_admin(request: fastapi.Request) -> dict[str, Any]:
+    seller = _seller_session(request)
+    if not _is_platform_admin(seller):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail="Only platform administrators can review companies.",
         )
     return seller
 
@@ -976,6 +1045,16 @@ class SellerRegisterVerifyRequest(BaseModel):
 
 class SellerResendCodeRequest(BaseModel):
     registration_id: str = Field(..., min_length=8, max_length=200)
+
+
+class CompanyReviewRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=253)
+    token: str = Field(..., min_length=8, max_length=200)
+    reason: str = Field(..., min_length=10, max_length=1000)
+
+
+class CompanyReviewDecisionRequest(BaseModel):
+    note: str = Field(default="", max_length=1000)
 
 
 class DomainCheckRequest(BaseModel):
@@ -2775,16 +2854,23 @@ async def check_company_domain(
     domain_info["verified_at"] = _now_iso()
     company["domain_verification"] = domain_info
     company["domain_verified_at"] = _now_iso()
-    if company.get("status") == "pending_domain":
+    review_status = str((company.get("review") or {}).get("status") or "")
+    if (
+        company.get("status") in {"pending_domain", "pending_review"}
+        and review_status != "rejected"
+        and (company.get("vat_validation") or {}).get("valid") is not False
+    ):
         company["status"] = "verified"
         company["verified"] = True
+        company["verified_at"] = _now_iso()
+        company["verification_method"] = "dns"
     if (company.get("vat_validation") or {}).get("valid") is False:
         company["status"] = "pending_review"
         company["verified"] = False
     _save_company(company)
 
     activated = (
-        _activate_sellers_for_company(company_id, {"pending_domain"})
+        _activate_sellers_for_company(company_id, {"pending_domain", "pending_review"})
         if company.get("status") == "verified"
         else []
     )
@@ -2793,6 +2879,218 @@ async def check_company_domain(
         "company": _company_public(company),
         "activated_sellers": activated,
         "requires_login": bool(activated),
+    }
+
+
+@sellers_router.post("/companies/{company_id}/review-request")
+async def request_company_review(
+    company_id: str, req: CompanyReviewRequest
+) -> dict[str, Any]:
+    """Escalate a company that cannot publish DNS to platform manual review.
+
+    The registrant still proves knowledge of the domain token; a platform
+    administrator then checks the company's legal details before activating it.
+    """
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    if _company_is_verified(company):
+        return {
+            "success": True,
+            "company": _company_public(company),
+            "message": "This company is already verified.",
+        }
+    if str(company.get("status") or "") == "rejected":
+        raise fastapi.HTTPException(
+            status_code=409, detail="This company registration was rejected."
+        )
+
+    domain_info = company.get("domain_verification") or {}
+    domain = seller_auth.normalize_domain(req.domain)
+    expected_token = str(domain_info.get("token") or "")
+    if not expected_token or not secrets.compare_digest(expected_token, req.token):
+        raise fastapi.HTTPException(
+            status_code=403, detail="Invalid domain verification token."
+        )
+    if domain != seller_auth.normalize_domain(str(domain_info.get("domain") or "")):
+        raise fastapi.HTTPException(
+            status_code=400, detail="Domain does not match the pending registration."
+        )
+
+    review = dict(company.get("review") or {})
+    review.update(
+        {
+            "status": "pending",
+            "reason": req.reason.strip(),
+            "domain": domain,
+            "requested_at": _now_iso(),
+        }
+    )
+    company["review"] = review
+    company["status"] = "pending_review"
+    company["verified"] = False
+    _save_company(company)
+
+    for seller in _all_sellers():
+        if (
+            str(seller.get("company_id")) == company_id
+            and str(seller.get("status") or "") == "pending_domain"
+        ):
+            seller["status"] = "pending_review"
+            _save_seller(seller)
+
+    return {
+        "success": True,
+        "company": _company_public(company),
+        "review": review,
+        "message": (
+            "Your company is now in manual review. Our partner team will check "
+            "the legal details and activate the account."
+        ),
+    }
+
+
+@sellers_router.get("/companies/pending-review")
+async def list_companies_pending_review(request: fastapi.Request) -> dict[str, Any]:
+    """List companies awaiting platform review (platform administrators only)."""
+    _require_platform_admin(request)
+    companies = [
+        company
+        for company in _all_companies()
+        if str(company.get("status") or "") in {"pending_review", "pending_domain"}
+    ]
+    payload = []
+    for company in sorted(companies, key=lambda item: str(item.get("created_at") or "")):
+        item = _company_review_public(company)
+        item["contacts"] = [
+            {
+                "full_name": seller.get("full_name"),
+                "email": seller.get("email"),
+                "role": seller.get("role"),
+                "status": seller.get("status"),
+            }
+            for seller in _all_sellers()
+            if str(seller.get("company_id")) == str(company.get("id"))
+        ]
+        payload.append(item)
+    return {"companies": payload, "count": len(payload)}
+
+
+@sellers_router.post("/companies/{company_id}/review/approve")
+async def approve_company_review(
+    company_id: str,
+    request: fastapi.Request,
+    req: CompanyReviewDecisionRequest | None = None,
+) -> dict[str, Any]:
+    """Manually verify a company and activate its pending sellers."""
+    admin = _require_platform_admin(request)
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    if str(company.get("status") or "") not in {
+        "pending_review",
+        "pending_domain",
+        "verified",
+    }:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail="This company is not waiting for review.",
+        )
+
+    note = (req.note if req else "").strip()
+    domain_info = dict(company.get("domain_verification") or {})
+    review_domain = seller_auth.normalize_domain(
+        str(domain_info.get("domain") or (company.get("pending_domains") or [""])[0])
+    )
+    if review_domain:
+        domains = {
+            seller_auth.normalize_domain(str(d))
+            for d in company.get("domains", [])
+            if str(d).strip()
+        }
+        domains.add(review_domain)
+        company["domains"] = sorted(domains)
+        company["pending_domains"] = [
+            d
+            for d in company.get("pending_domains", [])
+            if seller_auth.normalize_domain(str(d)) != review_domain
+        ]
+        domain_info.setdefault("domain", review_domain)
+        domain_info["verified"] = True
+        domain_info["verified_at"] = _now_iso()
+        domain_info["method"] = "manual_review"
+        company["domain_verification"] = domain_info
+
+    review = dict(company.get("review") or {})
+    review.update(
+        {
+            "status": "approved",
+            "note": note,
+            "reviewed_at": _now_iso(),
+            "reviewed_by": admin.get("email"),
+        }
+    )
+    company["review"] = review
+    company["status"] = "verified"
+    company["verified"] = True
+    company["verified_at"] = _now_iso()
+    company["verification_method"] = "manual_review"
+    _save_company(company)
+
+    activated = _activate_sellers_for_company(
+        company_id, {"pending_domain", "pending_review", "pending_admin_approval"}
+    )
+    return {
+        "success": True,
+        "company": _company_review_public(company),
+        "activated_sellers": activated,
+    }
+
+
+@sellers_router.post("/companies/{company_id}/review/reject")
+async def reject_company_review(
+    company_id: str,
+    request: fastapi.Request,
+    req: CompanyReviewDecisionRequest | None = None,
+) -> dict[str, Any]:
+    """Reject a company registration after manual review."""
+    admin = _require_platform_admin(request)
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    if str(company.get("status") or "") == "rejected":
+        raise fastapi.HTTPException(status_code=409, detail="Company is already rejected.")
+
+    note = (req.note if req else "").strip()
+    review = dict(company.get("review") or {})
+    review.update(
+        {
+            "status": "rejected",
+            "note": note,
+            "reviewed_at": _now_iso(),
+            "reviewed_by": admin.get("email"),
+        }
+    )
+    company["review"] = review
+    company["status"] = "rejected"
+    company["verified"] = False
+    _save_company(company)
+
+    rejected: list[dict[str, Any]] = []
+    for seller in _all_sellers():
+        if str(seller.get("company_id")) != company_id:
+            continue
+        if str(seller.get("status") or "") == "active":
+            continue
+        seller["status"] = "rejected"
+        seller["rejected_at"] = _now_iso()
+        _save_seller(seller)
+        rejected.append(_seller_public(seller))
+
+    return {
+        "success": True,
+        "company": _company_review_public(company),
+        "rejected_sellers": rejected,
     }
 
 

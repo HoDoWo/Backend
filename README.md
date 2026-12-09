@@ -75,6 +75,7 @@ keys: the repository is public.
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |
 | `STRIPE_CURRENCY` | no | Defaults to `eur` |
+| `SHIPPING_TEST_STEP_SECONDS` | no | Seconds between two tracking steps of a test shipment; defaults to `120`, so a delivery fits a demo. See [docs/shipping.md](docs/shipping.md) |
 
 Missing or invalid values fail fast with a clear message from `api/config.py`.
 
@@ -118,6 +119,17 @@ A company that cannot publish DNS — for example a university subdomain such as
 | `GET` | `/api/marketplace/products/{product_id}` | Bearer JWT | One partner product |
 | `POST` | `/api/marketplace/products` | Partner or admin | Creates a product of the caller's partner |
 | `PATCH` | `/api/marketplace/products/{product_id}` | Partner or admin | Changes a product of the caller's partner |
+| `GET` | `/api/marketplace/shipping/options` | Bearer JWT | Parcel sizes and test carriers with prices ([docs/shipping.md](docs/shipping.md)) |
+| `GET` | `/api/marketplace/shipping/points?carrier=&zip=` | Bearer JWT | Four fictional pickup points near a postcode |
+| `GET` | `/api/marketplace/sales` | Bearer JWT | The seller's paid sales with the shipment (recipient name only) |
+| `GET` | `/api/marketplace/sales/{order_id}` | Bearer JWT | One sale of the seller |
+| `POST` | `/api/marketplace/sales/{order_id}/ship` | Bearer JWT | The seller dropped the parcel off: tracking starts |
+| `POST` | `/api/marketplace/sales/{order_id}/handed-over` | Bearer JWT | Local pickup handed over to the buyer |
+| `GET` | `/api/marketplace/sales/{order_id}/label.png` / `.pdf` | Bearer JWT | Shipping label, seller only |
+| `GET` | `/api/payouts` | Bearer JWT | Available, pending and withdrawn balance and the masked payout IBAN ([docs/payouts.md](docs/payouts.md)) |
+| `PUT` / `DELETE` | `/api/payouts/method` | Bearer JWT | Saves (`{"holder", "iban"}`, IBAN checked) or removes the payout method |
+| `POST` | `/api/payouts/withdraw` | Bearer JWT | Simulated withdrawal of the whole available balance |
+| `GET` | `/api/energy/off-peak?country=ES\|IT` | Bearer JWT | Off-peak band now, next cheap window and appliance advice ([docs/off-peak.md](docs/off-peak.md)) |
 
 ### Marketplace catalogue: seed and partner feeds
 
@@ -201,9 +213,11 @@ its delivery `options` with price and estimated dates, and the chosen
 | Seller | Options |
 |---|---|
 | Official partner or HoDoWo part | `standard` 4.90 € (3-5 business days, free from 50 € per seller), `express` 9.90 € (1-2 business days) |
-| Community listing | `pickup` (free) and/or `standard` at the seller's `shipping_price_cents` (4.90 € if not set), as the listing allows |
+| Community listing | `pickup` (free) and/or a test carrier `ship:hodo_home`, `ship:hodo_point`, `ship:hodo_locker`, priced by the parcel size, as the listing allows ([docs/shipping.md](docs/shipping.md)) |
 
-Shipping is simulated (no carrier is booked) but charged. Before paying, a
+Shipping is simulated (no carrier is booked) but charged. Community listings ship with
+the fictional test carriers of [docs/shipping.md](docs/shipping.md) (parcel size, pickup
+points, label and tracking). Before paying, a
 pickup shows only the area (`080xx`); the postcode is in the order. Prices
 include VAT and `summary.vat_included_cents` shows how much of the total it
 is. `POST /api/marketplace/checkout/quote` with `{"cart_item_ids": [...],
@@ -282,8 +296,9 @@ on Vinted. There is one conversation per listing and buyer.
    are removed, in one batch.
 
 Without `STRIPE_SECRET_KEY` the checkout is simulated: orders are recorded as
-paid with `simulated: true`. Seller payouts are not part of Sprint 2: every
-payment lands on the platform's test account (Stripe Connect in Sprint 3).
+paid with `simulated: true`. Every payment lands on the platform's test
+account; since Sprint 3 the seller's share is credited to an in-app balance and
+withdrawn to a checked IBAN, all simulated ([docs/payouts.md](docs/payouts.md)).
 
 Test the webhook locally with the Stripe CLI:
 

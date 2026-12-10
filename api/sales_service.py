@@ -7,6 +7,7 @@ from typing import Any
 
 import carrier_gateway
 import checkout_service
+import pickup_codes
 import shipping
 import shipping_label
 
@@ -51,12 +52,17 @@ def mark_shipped(uid: str, order_id: str) -> dict[str, Any]:
     return checkout_service.public_order(order, for_seller=True)
 
 
-def mark_handed_over(uid: str, order_id: str) -> dict[str, Any]:
-    """A local pickup: the buyer collected the item, so the money becomes available."""
+def mark_handed_over(uid: str, order_id: str, code: str) -> dict[str, Any]:
+    """A local pickup: the buyer collected the item, so the money becomes available.
+
+    The seller types the buyer's collection code (or scans its QR): without meeting
+    the buyer nobody can mark the item as handed over and release the money.
+    """
     order = _own_sale(uid, order_id)
     if order.get("shipping_method") != "pickup":
         raise checkout_service.CheckoutError(409, "only a local pickup is handed over")
     if not order.get("handed_over_at"):
+        pickup_codes.verify(order, code)
         order["handed_over_at"] = checkout_service.now_ms()
         checkout_service.get_store().update_order(order_id, {"handed_over_at": order["handed_over_at"]})
     return checkout_service.public_order(order, for_seller=True)

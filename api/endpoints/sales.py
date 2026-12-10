@@ -3,10 +3,12 @@
 from typing import Any, Literal
 
 import fastapi
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import responses
 
 import carrier_gateway
 import config
+import pickup_codes
 import sales_service
 import shipping
 from endpoints.checkout import _run, _uid
@@ -59,10 +61,31 @@ async def mark_shipped(order_id: str, request: fastapi.Request) -> dict[str, Any
     return _run(sales_service.mark_shipped, _uid(request), order_id)
 
 
+class PickupCodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The 6 digits, or the content of the buyer's QR.
+    code: str = Field(min_length=1, max_length=120)
+
+
+class CollectRequest(PickupCodeRequest):
+    order_id: str = Field(min_length=1, max_length=80)
+
+
 @sales_router.post("/api/marketplace/sales/{order_id}/handed-over", response_model=dict)
-async def mark_handed_over(order_id: str, request: fastapi.Request) -> dict[str, Any]:
-    """Local pickup: the buyer collected the item."""
-    return _run(sales_service.mark_handed_over, _uid(request), order_id)
+async def mark_handed_over(order_id: str, req: PickupCodeRequest, request: fastapi.Request) -> dict[str, Any]:
+    """Local pickup: the buyer collected the item; needs the buyer's collection code.
+
+    422 {reason: wrong_pickup_code, attempts_left}, 429 after 5 wrong codes (15 minutes).
+    """
+    return _run(sales_service.mark_handed_over, _uid(request), order_id, req.code)
+
+
+@sales_router.post("/api/marketplace/shipping/collect", response_model=dict)
+async def collect_at_point(req: CollectRequest, request: fastapi.Request) -> dict[str, Any]:
+    """Test pickup point terminal: the buyer's QR or code releases a parcel that is ready_for_pickup."""
+    _uid(request)
+    return _run(pickup_codes.collect, req.order_id, req.code)
 
 
 @sales_router.get("/api/marketplace/sales/{order_id}/label.{file_format}")

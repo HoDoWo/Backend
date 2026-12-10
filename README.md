@@ -70,6 +70,7 @@ keys: the repository is public.
 | `HODOWO_ENV` | no | `dev` (default) or `prod` (JSON logs). Set `prod` on real deployments so OTPs are never returned in API responses |
 | `RESEND_API_KEY` / `RESEND_FROM` | no | Resend transactional email for seller OTPs and invitations; preferred over SMTP |
 | `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
+| `HODOWO_PLATFORM_ADMIN_EMAILS` | no | Comma-separated seller emails allowed to approve or reject companies in the Seller Central *Company Reviews* view |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |
@@ -77,6 +78,17 @@ keys: the repository is public.
 | `SHIPPING_TEST_STEP_SECONDS` | no | Seconds between two tracking steps of a test shipment; defaults to `120`, so a delivery fits a demo. See [docs/shipping.md](docs/shipping.md) |
 
 Missing or invalid values fail fast with a clear message from `api/config.py`.
+
+### Seller company verification
+
+Seller sign-up is layered so that both the person and the company are real:
+
+1. **Email code** proves the person controls the work mailbox named in the registration.
+2. **VAT/VIES** checks that the EU legal entity exists (non-EU numbers are reported as unsupported, not invalid).
+3. **GLEIF** looks the legal name up in the Global Legal Entity Identifier registry. A single active, issued LEI whose legal name and country match confirms the company automatically; the optional LEI field on the form makes this exact.
+4. **Admin approval** authorises the account: an existing company administrator for colleagues, or a platform administrator when GLEIF cannot confirm the company.
+
+Registrations that GLEIF cannot match (for example companies without an LEI, or a university subdomain such as `alumnes.udl.cat`) move to `pending_review`. They appear in Seller Central for a platform administrator listed in `HODOWO_PLATFORM_ADMIN_EMAILS`, who can approve (`/companies/{id}/review/approve`) or reject (`/companies/{id}/review/reject`) after checking the legal details. A failed lookup never rejects the seller automatically.
 
 ## Endpoints
 

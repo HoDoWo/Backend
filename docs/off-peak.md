@@ -19,8 +19,11 @@
 
 ## Real prices (Spain)
 
-Hourly PVPC prices come from Red Eléctrica's public API (`apidatos.ree.es`, no key). Today's
-are read once a day, with a 4-second limit. With them, `cheapest_window` is the 3 consecutive
+Hourly PVPC prices come from Red Eléctrica's public API (`apidatos.ree.es`, no key), with a
+4-second limit. Today's are read once a day and kept in memory. REE publishes tomorrow's around
+20:15: after 20:30, if they are still missing, they are read again at most every 15 minutes until
+they arrive, so in the evening the window after midnight uses real prices. A failed read keeps the
+prices already known. With them, `cheapest_window` is the 3 consecutive
 hours with the lowest average price in the next 24 hours, and the tips start then. Without them
 (`"source": "schedule"`), the next cheap band is used.
 

@@ -229,6 +229,11 @@ def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], curre
         if plan:
             order = orders[-1]
             order["shipment"] = shipping.new_shipment(order["order_id"], group["method"], **plan)
+        import pickup_codes  # noqa: PLC0415 - pickup_codes imports this module
+
+        if pickup_codes.needs_code(orders[-1]):
+            # The buyer shows it at the pickup point or to the seller (local pickup).
+            orders[-1]["pickup_code"] = pickup_codes.new_code()
     return orders
 
 
@@ -460,8 +465,17 @@ def list_recent_sales(uid: str, now: int) -> list[dict[str, Any]]:
     ]
 
 
+def buyer_order(order: dict[str, Any]) -> dict[str, Any]:
+    """The buyer's view: the public order plus the collection code when it can be used."""
+    import pickup_codes  # noqa: PLC0415 - pickup_codes imports this module
+
+    result = public_order(order)
+    result["pickup"] = pickup_codes.buyer_view(order, result)
+    return result
+
+
 def list_orders(uid: str) -> list[dict[str, Any]]:
-    orders = [public_order(order) for order in get_store().list_user_orders(uid, ORDER_HISTORY_LIMIT)]
+    orders = [buyer_order(order) for order in get_store().list_user_orders(uid, ORDER_HISTORY_LIMIT)]
     _add_missing_images(orders)
     return orders
 
@@ -490,6 +504,6 @@ def get_order(uid: str, order_id: str) -> dict[str, Any]:
         raise CheckoutError(404, "order not found")
     if order.get("uid") != uid:
         raise CheckoutError(403, "this order belongs to another user")
-    result = public_order(order)
+    result = buyer_order(order)
     _add_missing_images([result])
     return result

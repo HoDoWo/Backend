@@ -211,7 +211,11 @@ def test_the_tracking_moves_on_after_the_drop_off(store, clock):
     assert status() == "in_transit"
     clock["ms"] += STEP
     assert status() == "ready_for_pickup"
-    clock["ms"] += STEP
+    # At a pickup point it stays there until the buyer collects it with the code.
+    clock["ms"] += 10 * STEP
+    assert status() == "ready_for_pickup"
+    code = buyer.get(f"/api/marketplace/orders/{order_id}").json()["pickup"]["code"]
+    assert seller.post("/api/marketplace/shipping/collect", json={"order_id": order_id, "code": code}).status_code == 200
     assert status() == "delivered"
     events = buyer.get(f"/api/marketplace/orders/{order_id}").json()["shipment"]["events"]
     assert [event["code"] for event in events] == [

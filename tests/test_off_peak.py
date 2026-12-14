@@ -162,6 +162,52 @@ def test_prices_are_fetched_once_a_day():
     assert "start_date=2026-12-09T00:00" in calls[0]
 
 
+def test_tomorrows_prices_are_read_again_in_the_evening():
+    today, tomorrow = dt.date(2026, 12, 9), dt.date(2026, 12, 10)
+    calls = []
+    published = {"tomorrow": False}
+
+    def fetch(url):
+        calls.append(url)
+        body = ree_body(today, [100.0] * 24)
+        if published["tomorrow"]:
+            body["included"][1]["attributes"]["values"] += ree_body(tomorrow, [40.0] * 24)["included"][1][
+                "attributes"]["values"]
+        return body
+
+    off_peak.off_peak("ES", at(2026, 12, 9, 9), fetch=fetch)       # morning: today only
+    off_peak.off_peak("ES", at(2026, 12, 9, 20, minute=10), fetch=fetch)
+    assert len(calls) == 1                                           # before 20:30: cached
+
+    off_peak.off_peak("ES", at(2026, 12, 9, 20, minute=31), fetch=fetch)
+    assert len(calls) == 2                                           # not published yet
+    off_peak.off_peak("ES", at(2026, 12, 9, 20, minute=40), fetch=fetch)
+    assert len(calls) == 2                                           # waits 15 minutes
+
+    published["tomorrow"] = True
+    result = off_peak.off_peak("ES", at(2026, 12, 9, 20, minute=47), fetch=fetch)
+    assert len(calls) == 3
+    assert result["cheapest_window"]["avg_eur_kwh"] == 0.04          # tomorrow night, real prices
+    off_peak.off_peak("ES", at(2026, 12, 9, 23), fetch=fetch)
+    assert len(calls) == 3                                           # complete: no more calls
+
+
+def test_a_failed_evening_read_keeps_todays_prices():
+    today = dt.date(2026, 12, 9)
+    answers = [ree_body(today, [100.0] * 24)]
+
+    def fetch(url):
+        if answers:
+            return answers.pop()
+        raise OSError("REE down")
+
+    off_peak.off_peak("ES", at(2026, 12, 9, 9), fetch=fetch)
+    result = off_peak.off_peak("ES", at(2026, 12, 9, 21), fetch=fetch)
+
+    assert result["source"] == "ree"
+    assert result["prices"][0]["eur_kwh"] == 0.1
+
+
 # ---------- endpoint ----------
 
 

@@ -14,6 +14,7 @@ Business model:
 from __future__ import annotations
 
 import datetime as dt
+import html
 import os
 import re
 import secrets
@@ -23,6 +24,7 @@ from typing import Any, Literal, Optional
 from urllib.parse import quote
 
 import fastapi
+from fastapi.responses import HTMLResponse
 import logging_config
 import seller_auth
 import seller_telemetry
@@ -1071,6 +1073,7 @@ class SellerInviteRequest(BaseModel):
 class SellerResumeRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=254)
     password: str
+    resend_review: bool = False
 
 
 class ProductMediaItem(BaseModel):
@@ -2536,6 +2539,7 @@ async def start_seller_registration(
 @sellers_router.post("/register/verify", status_code=201)
 async def verify_seller_registration(
     req: SellerRegisterVerifyRequest,
+    request: fastapi.Request,
 ) -> dict[str, Any]:
     """Consume the OTP and create the seller/company in the right pending state."""
     challenge = _get_challenge(req.registration_id)
@@ -2649,6 +2653,8 @@ async def verify_seller_registration(
     _save_seller(seller)
     if company is not None and seller_status == "pending_admin_approval":
         _notify_company_admins(company, seller)
+    if is_new_company and company is not None and company.get("status") == "pending_review":
+        _send_owner_review_email(request, company, seller)
     if company is not None and str(challenge.get("verification_path")) == "invitation":
         company["invitations"] = [
             invite
@@ -2754,7 +2760,9 @@ async def resend_seller_verification(
 
 
 @sellers_router.post("/register/resume")
-async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]:
+async def resume_seller_registration(
+    req: SellerResumeRequest, request: fastapi.Request
+) -> dict[str, Any]:
     """Return the pending verification state for a seller who lost the page.
 
     The password proves ownership of the pending account.
@@ -2769,9 +2777,20 @@ async def resume_seller_registration(req: SellerResumeRequest) -> dict[str, Any]
 
     status = str(seller.get("status") or "active")
     company = _get_company(str(seller.get("company_id") or ""))
+    review_email_sent: bool | None = None
+    if (
+        company is not None
+        and (
+            str(company.get("status") or "") in {"pending_review", "pending_domain"}
+            or status in {"pending_review", "pending_domain"}
+        )
+        and (req.resend_review or not company.get("review_email_sent_at"))
+    ):
+        review_email_sent = _send_owner_review_email(request, company, seller)
     verification: dict[str, Any] = {
         "status": status,
         "company_status": company.get("status") if company else None,
+        "review_email_sent": review_email_sent,
     }
     if status == "pending_admin_approval":
         verification["message"] = (
@@ -2821,6 +2840,249 @@ async def list_companies_pending_review(request: fastapi.Request) -> dict[str, A
     return {"companies": payload, "count": len(payload)}
 
 
+def _backend_public_url(request: fastapi.Request) -> str:
+    configured = os.getenv("HODOWO_BACKEND_PUBLIC_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    return str(request.base_url).rstrip("/")
+
+
+def _seller_portal_url() -> str:
+    configured = os.getenv("HODOWO_WEB_URL", "").strip().rstrip("/")
+    if configured:
+        return f"{configured}/seller"
+    base = (
+        "http://localhost:3000"
+        if seller_auth.is_development_environment()
+        else "https://app.hodowo.com"
+    )
+    return f"{base}/seller"
+
+
+def _send_owner_review_email(
+    request: fastapi.Request, company: dict[str, Any], seller: dict[str, Any]
+) -> bool:
+    owner_email = seller_auth.owner_review_email()
+    if not owner_email:
+        logger.warning(
+            "Manual company review needed for %s (%s), but no owner/SMTP email is configured.",
+            company.get("legal_name"),
+            company.get("id"),
+        )
+        return False
+    company_id = str(company.get("id") or "")
+    base_url = _backend_public_url(request)
+    approve_token = seller_auth.create_company_review_token(company_id, "approve")
+    reject_token = seller_auth.create_company_review_token(company_id, "reject")
+    approve_url = f"{base_url}/api/sellers/companies/review/decision?token={quote(approve_token)}"
+    reject_url = f"{base_url}/api/sellers/companies/review/decision?token={quote(reject_token)}"
+    sent = seller_auth.send_company_review_request_email(
+        to_email=owner_email,
+        company=company,
+        contact_name=str(seller.get("full_name") or ""),
+        contact_email=str(seller.get("email") or ""),
+        approve_url=approve_url,
+        reject_url=reject_url,
+    )
+    if sent:
+        company["review_email_sent_at"] = _now_iso()
+        _save_company(company)
+        logger.info(
+            "Sent manual company review email for %s (%s) to %s",
+            company.get("legal_name"),
+            company_id,
+            owner_email,
+        )
+    else:
+        logger.warning(
+            "Failed to send manual company review email for %s (%s) to %s",
+            company.get("legal_name"),
+            company_id,
+            owner_email,
+        )
+    return sent
+
+
+def _approve_company_and_notify(
+    company: dict[str, Any],
+    *,
+    reviewed_by: str,
+    note: str = "",
+    method: str = "manual_review",
+) -> list[dict[str, Any]]:
+    company_id = str(company.get("id") or "")
+    legacy_domains = [
+        seller_auth.normalize_domain(str(d))
+        for d in company.get("pending_domains", [])
+        if str(d).strip()
+    ]
+    if legacy_domains:
+        domains = {
+            seller_auth.normalize_domain(str(d))
+            for d in company.get("domains", [])
+            if str(d).strip()
+        }
+        domains.update(legacy_domains)
+        company["domains"] = sorted(domains)
+        company["pending_domains"] = []
+
+    review = dict(company.get("review") or {})
+    review.update(
+        {
+            "status": "approved",
+            "note": note,
+            "reviewed_at": _now_iso(),
+            "reviewed_by": reviewed_by,
+        }
+    )
+    company["review"] = review
+    company["status"] = "verified"
+    company["verified"] = True
+    company["verified_at"] = _now_iso()
+    company["verification_method"] = method
+    _save_company(company)
+
+    activated = _activate_sellers_for_company(
+        company_id, {"pending_domain", "pending_review", "pending_admin_approval"}
+    )
+    company_name = str(company.get("legal_name") or company_id)
+    login_url = _seller_portal_url()
+    for seller_info in activated:
+        email = str(seller_info.get("email") or "")
+        if email:
+            seller_auth.send_company_approved_email(email, company_name, login_url)
+    return activated
+
+
+def _reject_company_and_notify(
+    company: dict[str, Any],
+    *,
+    reviewed_by: str,
+    note: str = "",
+) -> list[dict[str, Any]]:
+    company_id = str(company.get("id") or "")
+    review = dict(company.get("review") or {})
+    review.update(
+        {
+            "status": "rejected",
+            "note": note,
+            "reviewed_at": _now_iso(),
+            "reviewed_by": reviewed_by,
+        }
+    )
+    company["review"] = review
+    company["status"] = "rejected"
+    company["verified"] = False
+    _save_company(company)
+
+    rejected: list[dict[str, Any]] = []
+    company_name = str(company.get("legal_name") or company_id)
+    for seller in _all_sellers():
+        if str(seller.get("company_id")) != company_id:
+            continue
+        if str(seller.get("status") or "") == "active":
+            continue
+        seller["status"] = "rejected"
+        seller["rejected_at"] = _now_iso()
+        _save_seller(seller)
+        rejected.append(_seller_public(seller))
+        email = str(seller.get("email") or "")
+        if email:
+            seller_auth.send_company_rejected_email(email, company_name, note)
+    return rejected
+
+
+def _review_decision_html(title: str, heading: str, body: str, ok: bool = True) -> HTMLResponse:
+    accent = "#16a34a" if ok else "#dc2626"
+    page = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{html.escape(title)}</title>
+  <style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 40px 16px; }}
+    .card {{ max-width: 520px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 32px; box-shadow: 0 4px 24px rgba(15,23,42,.06); }}
+    .badge {{ display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; background: {accent}; margin-bottom: 12px; }}
+    h1 {{ font-size: 22px; margin: 0 0 12px; }}
+    p {{ color: #475569; line-height: 1.5; margin: 0; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">Howdowo Seller Review</span>
+    <h1>{html.escape(heading)}</h1>
+    <p>{html.escape(body)}</p>
+  </div>
+</body>
+</html>"""
+    return HTMLResponse(content=page)
+
+
+@sellers_router.get("/companies/review/decision", response_class=HTMLResponse)
+async def decide_company_review_by_link(token: str) -> HTMLResponse:
+    """One-click approve/reject endpoint linked from the app owner's review email."""
+    claims = seller_auth.decode_company_review_token(token)
+    company_id = str(claims.get("sub") or "")
+    action = str(claims.get("action") or "")
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+
+    company_name = str(company.get("legal_name") or company_id)
+    owner_email = seller_auth.owner_review_email() or "owner-email-link"
+    current_status = str(company.get("status") or "")
+
+    if action == "approve":
+        if current_status == "verified":
+            return _review_decision_html(
+                "Company Already Approved",
+                f"{company_name} is already approved",
+                "This company was already verified and its seller account is active.",
+                ok=True,
+            )
+        if current_status not in {"pending_review", "pending_domain"}:
+            raise fastapi.HTTPException(
+                status_code=409, detail="This company is not waiting for review."
+            )
+        activated = _approve_company_and_notify(
+            company,
+            reviewed_by=owner_email,
+            note="Approved via owner email link",
+            method="owner_email_link",
+        )
+        emails = ", ".join(str(s.get("email") or "") for s in activated if s.get("email"))
+        return _review_decision_html(
+            "Company Approved",
+            f"Approved: {company_name}",
+            f"The company is now verified and an acceptance email has been sent to {emails or 'the applicant'}.",
+            ok=True,
+        )
+
+    if current_status == "rejected":
+        return _review_decision_html(
+            "Company Already Rejected",
+            f"{company_name} was already rejected",
+            "This company registration has already been declined.",
+            ok=False,
+        )
+    if current_status == "verified":
+        raise fastapi.HTTPException(
+            status_code=409, detail="This company has already been verified."
+        )
+    _reject_company_and_notify(
+        company,
+        reviewed_by=owner_email,
+        note="Rejected via owner email link",
+    )
+    return _review_decision_html(
+        "Company Rejected",
+        f"Rejected: {company_name}",
+        "The company registration has been declined and the applicant has been notified.",
+        ok=False,
+    )
+
+
 @sellers_router.post("/companies/{company_id}/review/approve")
 async def approve_company_review(
     company_id: str,
@@ -2843,39 +3105,11 @@ async def approve_company_review(
         )
 
     note = (req.note if req else "").strip()
-    legacy_domains = [
-        seller_auth.normalize_domain(str(d))
-        for d in company.get("pending_domains", [])
-        if str(d).strip()
-    ]
-    if legacy_domains:
-        domains = {
-            seller_auth.normalize_domain(str(d))
-            for d in company.get("domains", [])
-            if str(d).strip()
-        }
-        domains.update(legacy_domains)
-        company["domains"] = sorted(domains)
-        company["pending_domains"] = []
-
-    review = dict(company.get("review") or {})
-    review.update(
-        {
-            "status": "approved",
-            "note": note,
-            "reviewed_at": _now_iso(),
-            "reviewed_by": admin.get("email"),
-        }
-    )
-    company["review"] = review
-    company["status"] = "verified"
-    company["verified"] = True
-    company["verified_at"] = _now_iso()
-    company["verification_method"] = "manual_review"
-    _save_company(company)
-
-    activated = _activate_sellers_for_company(
-        company_id, {"pending_domain", "pending_review", "pending_admin_approval"}
+    activated = _approve_company_and_notify(
+        company,
+        reviewed_by=str(admin.get("email") or ""),
+        note=note,
+        method="manual_review",
     )
     return {
         "success": True,
@@ -2899,31 +3133,11 @@ async def reject_company_review(
         raise fastapi.HTTPException(status_code=409, detail="Company is already rejected.")
 
     note = (req.note if req else "").strip()
-    review = dict(company.get("review") or {})
-    review.update(
-        {
-            "status": "rejected",
-            "note": note,
-            "reviewed_at": _now_iso(),
-            "reviewed_by": admin.get("email"),
-        }
+    rejected = _reject_company_and_notify(
+        company,
+        reviewed_by=str(admin.get("email") or ""),
+        note=note,
     )
-    company["review"] = review
-    company["status"] = "rejected"
-    company["verified"] = False
-    _save_company(company)
-
-    rejected: list[dict[str, Any]] = []
-    for seller in _all_sellers():
-        if str(seller.get("company_id")) != company_id:
-            continue
-        if str(seller.get("status") or "") == "active":
-            continue
-        seller["status"] = "rejected"
-        seller["rejected_at"] = _now_iso()
-        _save_seller(seller)
-        rejected.append(_seller_public(seller))
-
     return {
         "success": True,
         "company": _company_review_public(company),

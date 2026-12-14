@@ -132,23 +132,44 @@ def parse_ree_prices(body: Any, zone: ZoneInfo) -> dict[dt.datetime, float]:
     return prices
 
 
-_price_cache: dict[str, dict[dt.datetime, float]] = {}
+# Today's prices per local day, with when they were read (see ree_prices).
+_price_cache: dict[str, dict[str, Any]] = {}
+# REE publishes tomorrow's PVPC prices around 20:15; from then on they are asked again
+# until they arrive, at most every RETRY_TOMORROW_S, so REE is not called on every request.
+TOMORROW_PUBLISHED = dt.time(20, 30)
+RETRY_TOMORROW_S = 15 * 60
 
 
-def ree_prices(today: dt.date, zone: ZoneInfo, fetch: Callable[[str], Any] = _fetch_json) -> dict[dt.datetime, float]:
-    """Today's and (after ~20:30) tomorrow's prices; cached per day; {} when REE cannot be read."""
+def _has_tomorrow(prices: dict[dt.datetime, float], today: dt.date) -> bool:
+    return any(moment.date() > today for moment in prices)
+
+
+def ree_prices(today: dt.date, zone: ZoneInfo, fetch: Callable[[str], Any] = _fetch_json,
+               now: dt.datetime | None = None) -> dict[dt.datetime, float]:
+    """Today's and (after ~20:30) tomorrow's prices; {} when REE cannot be read.
+
+    Read once a day; after 20:30 they are read again (at most every 15 minutes) until
+    tomorrow's prices are there, so the evening's "next cheap window" after midnight uses
+    real prices and not only the tariff bands.
+    """
     key = today.isoformat()
-    if key in _price_cache:
-        return _price_cache[key]
+    now = now or dt.datetime.now(zone)
+    cached = _price_cache.get(key)
+    if cached:
+        complete = _has_tomorrow(cached["prices"], today)
+        too_soon = (now - cached["read_at"]).total_seconds() < RETRY_TOMORROW_S
+        if complete or now.timetz().replace(tzinfo=None) < TOMORROW_PUBLISHED or too_soon:
+            return cached["prices"]
     url = REE_URL.format(start=today.isoformat(), end=(today + dt.timedelta(days=1)).isoformat())
     try:
         prices = parse_ree_prices(fetch(url), zone)
     except Exception as exc:  # noqa: BLE001 - any failure only means "use the bands"
         logger.warning("REE prices unavailable: %s", exc)
-        return {}
-    if prices:
-        _price_cache.clear()
-        _price_cache[key] = prices
+        return cached["prices"] if cached else {}
+    if not prices:
+        return cached["prices"] if cached else {}
+    _price_cache.clear()
+    _price_cache[key] = {"prices": prices, "read_at": now}
     return prices
 
 
@@ -187,7 +208,7 @@ def off_peak(country: str, now: dt.datetime, fetch: Any = _REE) -> dict[str, Any
 
     prices: dict[dt.datetime, float] = {}
     if country == "ES" and fetch is not None:
-        prices = ree_prices(local.date(), zone, fetch)
+        prices = ree_prices(local.date(), zone, fetch, now=local)
     hours = _hours(local, HOURS_AHEAD)
     window = cheapest_window(hours, prices) if prices else None
     if window is None and next_cheap is not None:

@@ -590,14 +590,17 @@ def test_owner_email_link_approves_pending_company_and_notifies_applicant(monkey
         return True
 
     monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
-    monkeypatch.setattr(seller_auth, "send_email", fake_send_email)
     monkeypatch.setenv("SMTP_USERNAME", "owner@hodowo.com")
 
+    # Register first so the OTP goes through the real (unconfigured) transport:
+    # local development then exposes the code as dev_code. Only the owner and
+    # applicant notifications are faked so their links can be captured.
     started = start(
         "student@alumnes.udl.cat",
         company_name="Universitat de Lleida",
         vat_id="ESQ7550001G",
     )
+    monkeypatch.setattr(seller_auth, "send_email", fake_send_email)
     body = verify(started).json()
     assert body["status"] == "pending_review"
     company_id = body["verification"]["company_id"]

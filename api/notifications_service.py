@@ -9,7 +9,12 @@ Nothing is stored: every call reads what changed for the user.
 * ``price_drop`` / ``price_change``: a product in the user's cart now costs
   something different from when it was added;
 * ``sale``: a second-hand listing of the user was bought and paid (for a week);
-* ``sponsored``: one product of a sponsored partner, a different one each day.
+* ``money_available``: one of those sales was delivered or handed over;
+* ``parcel_ready``: a parcel the user bought waits at a pickup point or locker;
+* ``tip`` and ``energy``: a daily tip and the best time to run the big appliances,
+  about the appliances registered in the Profile (smart_notifications.py);
+* ``sponsored``: one product of a sponsored partner, matched to the user's appliances
+  or last searches, else a different one each day.
 
 Each source is read on its own: if one fails (no cart yet, Stripe or the
 catalogue not configured), the others are still returned. ``id`` changes when
@@ -20,13 +25,19 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import cart_service
 import checkout_service
 import conversations_service
+import firebase_store
 import fulfilment
 import logging_config
+import off_peak
 import partner_products
+import payouts_service
+import request_language
+import smart_notifications
 
 logger = logging_config.get_logger(__name__)
 
@@ -122,26 +133,24 @@ def _sales(uid: str, now: int) -> list[dict[str, Any]]:
     return items
 
 
-def _sponsored(user: dict[str, Any], now: int) -> list[dict[str, Any]]:
+def _sponsored(user: dict[str, Any], now: int, appliances: list[dict[str, Any]], searches: list[str],
+               language: str) -> list[dict[str, Any]]:
     products = [
         product for product in partner_products.list_products(user, limit=partner_products.MAX_PAGE)["items"]
         if product.get("sponsored")
     ]
-    if not products:
-        return []
-    day = dt.datetime.fromtimestamp(now / 1000, tz=dt.timezone.utc).date().toordinal()
-    product = products[day % len(products)]
-    partner = product.get("partner_name") or "a HoDoWo partner"
-    return [{
-        "id": f"sponsored:{product['id']}",
-        "kind": "sponsored",
-        "title": "Sponsored",
-        "body": f"{product.get('title') or 'New product'} from {partner}, {_euros(product.get('price_cents'))}",
-        "image_url": product.get("image_url"),
-        "created_at": now,
-        "unread": False,
-        "target": {"type": "product", "id": product["id"], "product": product},
-    }]
+    today = dt.datetime.fromtimestamp(now / 1000, tz=dt.UTC).date()
+    return smart_notifications.sponsored_item(products, appliances, searches, language, today)
+
+
+def _parcels(uid: str, language: str) -> list[dict[str, Any]]:
+    return smart_notifications.parcel_items(checkout_service.list_orders(uid), language)
+
+
+def _money_available(uid: str, now: int, language: str) -> list[dict[str, Any]]:
+    sales = checkout_service.list_recent_sales(uid, now)
+    return smart_notifications.money_available_items(
+        sales, language, lambda order: payouts_service._sale_is_complete(order, now))
 
 
 def _safely(source: str, read, *args) -> list[dict[str, Any]]:
@@ -152,12 +161,29 @@ def _safely(source: str, read, *args) -> list[dict[str, Any]]:
         return []
 
 
-def list_notifications(user: dict[str, Any]) -> dict[str, Any]:
-    """The user's notifications, newest first, with the sponsored product last."""
+def list_notifications(user: dict[str, Any], country: str | None = None, searches: Any = (),
+                       language: str = request_language.DEFAULT_LANGUAGE,
+                       now_at: dt.datetime | None = None) -> dict[str, Any]:
+    """The user's notifications, newest first; then the tip, the energy advice and the sponsored product.
+
+    [country] (ES or IT) adds the tip of the day and the energy advice for this hour; [searches] are the app's
+    last searches, used to choose the sponsored product when no appliance fits.
+    """
     uid = user["uid"]
     now = checkout_service.now_ms()
+    moment = now_at or dt.datetime.fromtimestamp(now / 1000, tz=dt.UTC)
+    searches = smart_notifications.clean_searches(searches)
+    appliances = _safely("appliances", firebase_store.list_user_appliances, uid)
+    categories = smart_notifications.appliance_categories(appliances)
+
     items = (_safely("conversations", _conversations, uid) + _safely("cart", _price_changes, uid, now)
-             + _safely("sales", _sales, uid, now))
+             + _safely("sales", _sales, uid, now) + _safely("payouts", _money_available, uid, now, language)
+             + _safely("parcels", _parcels, uid, language))
     items.sort(key=lambda item: -(item.get("created_at") or 0))
-    items += _safely("sponsored products", _sponsored, user, now)
+    if country in off_peak.COUNTRIES:
+        # The tip and the energy advice need the user's country (its time zone and tariff).
+        zone = ZoneInfo(off_peak.TARIFFS[country]["timezone"])
+        items.append(smart_notifications.tip_item(categories, language, moment.astimezone(zone).date()))
+        items += _safely("energy", lambda: [smart_notifications.energy_item(country, categories, language, moment)])
+    items += _safely("sponsored products", _sponsored, user, now, appliances, searches, language)
     return {"items": items, "unread": sum(1 for item in items if item["unread"])}

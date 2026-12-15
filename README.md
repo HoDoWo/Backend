@@ -131,6 +131,7 @@ Registrations that GLEIF cannot match (for example companies without an LEI, or 
 | `PUT` / `DELETE` | `/api/payouts/method` | Bearer JWT | Saves (`{"holder", "iban"}`: IBAN checked, holder must match the account name) or removes the payout method |
 | `POST` | `/api/payouts/withdraw` | Bearer JWT | Simulated withdrawal of the whole available balance |
 | `GET` | `/api/energy/off-peak?country=ES\|IT` | Bearer JWT | Off-peak band now, next cheap window and appliance advice ([docs/off-peak.md](docs/off-peak.md)) |
+| `GET` | `/api/notifications?country=&q=` | Bearer JWT | Bell and phone notifications: messages, offers, sales, parcels, payouts, a tip and the energy advice about the user's appliances, a matched sponsored product ([docs/notifications.md](docs/notifications.md)) |
 
 ### Marketplace catalogue: seed and partner feeds
 

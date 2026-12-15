@@ -26,11 +26,13 @@ from endpoints import (  # noqa: E402
     conversations,
     energy,
     environmental_tip,
+    events,
     forum,
     guide_locate,
     listing_ai,
     listings,
     partner_catalogue,
+    partner_stats,
     locate_buttons,
     manuals,
     marketplace,
@@ -77,6 +79,8 @@ app.include_router(notifications.notifications_router)
 app.include_router(reviews.reviews_router)
 app.include_router(public_home.public_home_router)
 app.include_router(sellers.sellers_router)
+app.include_router(events.events_router)
+app.include_router(partner_stats.partner_stats_router)
 
 # Images of the curated seed products and parts (scripts/seed/*.csv image_url).
 # Public, like the listing photos: the app loads them without a token.

@@ -578,3 +578,62 @@ def test_gleif_name_matching_ignores_legal_suffixes():
         < 0.8
     )
 
+
+def test_owner_email_link_approves_pending_company_and_notifies_applicant(monkeypatch):
+    async def fake_vat(_vat_id: str) -> dict:
+        return {"supported": True, "valid": True, "country": "ES", "vat_number": "Q7550001G"}
+
+    sent_emails: list[tuple[str, str, str]] = []
+
+    def fake_send_email(to_email: str, subject: str, text: str) -> bool:
+        sent_emails.append((to_email, subject, text))
+        return True
+
+    monkeypatch.setattr(seller_auth, "validate_vat", fake_vat)
+    monkeypatch.setenv("SMTP_USERNAME", "owner@hodowo.com")
+
+    # Register first so the OTP goes through the real (unconfigured) transport:
+    # local development then exposes the code as dev_code. Only the owner and
+    # applicant notifications are faked so their links can be captured.
+    started = start(
+        "student@alumnes.udl.cat",
+        company_name="Universitat de Lleida",
+        vat_id="ESQ7550001G",
+    )
+    monkeypatch.setattr(seller_auth, "send_email", fake_send_email)
+    body = verify(started).json()
+    assert body["status"] == "pending_review"
+    company_id = body["verification"]["company_id"]
+
+    # Review request email was sent to the owner SMTP mailbox with an approval link.
+    owner_mails = [m for m in sent_emails if m[0] == "owner@hodowo.com"]
+    assert len(owner_mails) == 1
+    assert "/api/sellers/companies/review/decision?token=" in owner_mails[0][2]
+
+    # Extract the approve URL path+query from the email body and click it.
+    approve_line = next(
+        line.strip()
+        for line in owner_mails[0][2].splitlines()
+        if "/api/sellers/companies/review/decision?token=" in line
+    )
+    decision_path = approve_line[approve_line.index("/api/sellers/companies/review/decision"):]
+    decision_res = client.get(decision_path)
+    assert decision_res.status_code == 200
+    assert "Approved: Universitat de Lleida" in decision_res.text
+
+    # Acceptance email was sent to the registering company contact.
+    applicant_mails = [
+        m for m in sent_emails
+        if m[0] == "student@alumnes.udl.cat" and "approved" in m[1].lower()
+    ]
+    assert len(applicant_mails) == 1
+
+    # Company is verified and the seller can now sign in.
+    assert sellers._registered_companies[company_id]["status"] == "verified"
+    login = client.post(
+        "/api/sellers/login",
+        json={"email": "student@alumnes.udl.cat", "password": "S3curePassword!"},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["seller"]["status"] == "active"
+

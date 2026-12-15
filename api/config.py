@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import os
+import pathlib
 
 import dotenv
 import fastapi
@@ -19,9 +20,23 @@ import slowapi
 from slowapi import util
 
 
+def _load_local_env_files() -> None:
+    """Load Backend/.env and Backend/api/.env without overwriting non-empty env vars."""
+    dotenv.load_dotenv()
+    api_dir = pathlib.Path(__file__).resolve().parent
+    for env_path in (api_dir.parent / ".env", api_dir / ".env"):
+        if not env_path.is_file():
+            continue
+        for key, value in dotenv.dotenv_values(env_path).items():
+            if value is None or not value.strip():
+                continue
+            if not os.environ.get(key, "").strip():
+                os.environ[key] = value
+
+
 # Load a local .env when present. Vercel injects the values itself, so this is
-# a no-op there. Existing variables are never overwritten.
-dotenv.load_dotenv()
+# a no-op there. Existing non-empty variables are never overwritten.
+_load_local_env_files()
 
 DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,https://app.hodowo.com"
 DEFAULT_AI_RATE_LIMIT = "20/minute"

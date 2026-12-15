@@ -279,6 +279,48 @@ def decode_seller_token(authorization: str | None) -> dict[str, Any]:
     return claims
 
 
+def create_company_review_token(
+    company_id: str, action: str, ttl_hours: int = 72
+) -> str:
+    """Create a signed single-purpose token for approving or rejecting a company."""
+    if action not in {"approve", "reject"}:
+        raise ValueError(f"Unsupported review action: {action!r}")
+    now = dt.datetime.now(dt.timezone.utc)
+    payload = {
+        "sub": str(company_id),
+        "action": action,
+        "type": "company_review",
+        "iat": int(now.timestamp()),
+        "exp": int((now + dt.timedelta(hours=max(1, ttl_hours))).timestamp()),
+    }
+    return jwt.encode(payload, _seller_secret(), algorithm="HS256")
+
+
+def decode_company_review_token(token: str) -> dict[str, Any]:
+    """Verify and decode a signed company review token."""
+    try:
+        claims = jwt.decode(
+            (token or "").strip(),
+            _seller_secret(),
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "action"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise fastapi.HTTPException(
+            status_code=401, detail="This review link has expired."
+        ) from None
+    except jwt.PyJWTError:
+        raise fastapi.HTTPException(
+            status_code=400, detail="Invalid review link."
+        ) from None
+    if claims.get("type") != "company_review" or claims.get("action") not in {
+        "approve",
+        "reject",
+    }:
+        raise fastapi.HTTPException(status_code=400, detail="Invalid review link.")
+    return claims
+
+
 # ---------------------------------------------------------------------------
 # One-time codes and email delivery
 # ---------------------------------------------------------------------------
@@ -440,6 +482,90 @@ def send_invitation_email(to_email: str, company_name: str, inviter_name: str) -
             f"Register at https://app.hodowo.com/seller with this work email "
             f"({to_email}) and verify the code we send you.\n\n"
             f"If you were not expecting this invitation, ignore this email.\n"
+        ),
+    )
+
+
+def owner_review_email() -> str:
+    """Return the app owner mailbox that receives manual company review links."""
+    for var in ("HODOWO_OWNER_EMAIL", "SMTP_USERNAME", "SMTP_FROM", "RESEND_FROM"):
+        candidate = os.getenv(var, "").strip()
+        if candidate and _EMAIL_RE.match(candidate):
+            return normalize_email(candidate)
+    return ""
+
+
+def send_company_review_request_email(
+    *,
+    to_email: str,
+    company: dict[str, Any],
+    contact_name: str,
+    contact_email: str,
+    approve_url: str,
+    reject_url: str,
+) -> bool:
+    """Email the app owner a one-click approval/rejection link for a pending company."""
+    company_name = str(company.get("legal_name") or company.get("id") or "Unknown")
+    vat_id = str(company.get("vat_id") or "—")
+    classification = str(company.get("classification_label") or company.get("classification") or "—")
+    warehouse = str(company.get("warehouse_location") or "—")
+    phone = str(company.get("phone") or "—")
+    gleif = company.get("gleif_verification") or {}
+    vat_val = company.get("vat_validation") or {}
+    gleif_msg = str(gleif.get("message") or "Not matched in GLEIF")
+    vat_msg = str(vat_val.get("message") or "Not checked")
+
+    return send_email(
+        to_email,
+        f"[Howdowo] Manual company approval needed: {company_name}",
+        (
+            f"A new seller company registration needs your manual review (no automatic GLEIF match).\n\n"
+            f"Company:        {company_name}\n"
+            f"Classification: {classification}\n"
+            f"VAT / Tax ID:   {vat_id} ({vat_msg})\n"
+            f"GLEIF check:    {gleif_msg}\n"
+            f"Warehouse:      {warehouse}\n"
+            f"Phone:          {phone}\n"
+            f"Contact:        {contact_name} <{contact_email}>\n\n"
+            f"Approve this company and notify the applicant:\n"
+            f"  {approve_url}\n\n"
+            f"Reject this company:\n"
+            f"  {reject_url}\n\n"
+            f"These links expire in 72 hours.\n"
+        ),
+    )
+
+
+def send_company_approved_email(
+    to_email: str, company_name: str, login_url: str
+) -> bool:
+    """Notify the registering seller that their company was approved."""
+    return send_email(
+        to_email,
+        f"Your Howdowo Seller Central account for {company_name} is approved",
+        (
+            f"Hello,\n\n"
+            f"Great news — your company registration for {company_name} has been approved.\n"
+            f"Your Seller Central account is now active and you can sign in here:\n\n"
+            f"  {login_url}\n\n"
+            f"Welcome to Howdowo Seller Central.\n"
+        ),
+    )
+
+
+def send_company_rejected_email(
+    to_email: str, company_name: str, reason: str = ""
+) -> bool:
+    """Notify the registering seller that their company registration was declined."""
+    note_line = f"\nReviewer note: {reason}\n" if reason else ""
+    return send_email(
+        to_email,
+        f"Update on your Howdowo Seller Central registration for {company_name}",
+        (
+            f"Hello,\n\n"
+            f"We could not approve the seller registration for {company_name} at this time.\n"
+            f"{note_line}\n"
+            f"If you believe this is a mistake, please reply to this email with your company documentation.\n"
         ),
     )
 

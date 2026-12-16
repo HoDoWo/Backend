@@ -160,13 +160,18 @@ def test_shipstation_books_a_label_with_auto_discovered_carrier(monkeypatch):
     assert payload["shipment"]["service_code"] == "ups_ground"
     assert payload["label_format"] == "pdf"
     ship_to = payload["shipment"]["ship_to"]
+    # The sandbox only has US carriers, so the non-US buyer address is replaced
+    # by the configurable US demo recipient.
     assert ship_to["name"] == "Laia Puig"
-    assert ship_to["city_locality"] == "Madrid"
-    assert ship_to["postal_code"] == "28001"
-    assert ship_to["state_province"] == "Madrid"
-    # Missing street/phone are filled with the configurable demo address.
-    assert ship_to["address_line1"] == "Carrer de la Prova 5"
-    assert payload["shipment"]["ship_from"]["postal_code"] == "08001"
+    assert ship_to["city_locality"] == "Austin"
+    assert ship_to["state_province"] == "TX"
+    assert ship_to["postal_code"] == "78701"
+    assert ship_to["country_code"] == "US"
+    assert ship_to["address_line1"] == "200 Congress Ave"
+    assert payload["shipment"]["ship_from"]["postal_code"] == "78701"
+    # USPS (Stamps.com) rejects a label without an explicit return address.
+    assert payload["shipment"]["return_to"] == payload["shipment"]["ship_from"]
+    assert payload["shipment"]["return_to"]["name"] == "HoDoWo Team"
     assert payload["shipment"]["packages"][0]["weight"]["unit"] == "kilogram"
 
 
@@ -283,6 +288,51 @@ def test_sandbox_booking_advances_the_demo_timeline_without_carrier_scans(monkey
     assert delivered["mode"] == "sandbox"
 
 
+def test_partner_checkout_keeps_buyer_address_outside_sandbox(monkeypatch):
+    clear_shipstation_env(monkeypatch)
+    monkeypatch.setenv("CARRIER_MODE", "mock")
+    monkeypatch.setenv("SHIPPING_TEST_STEP_SECONDS", "60")
+    fake = FakeStore()
+    fake.items = {
+        ("part", "pump-1"): {
+            "title": "Drain pump", "price_cents": 2500, "stock": 5,
+            "partner_id": "voltacasa", "partner_name": "VoltaCasa",
+        },
+    }
+    fake.set_cart(BUYER, [
+        {"cart_item_id": "c1", "product_type": "part", "product_id": "pump-1", "quantity": 1},
+    ])
+    monkeypatch.setattr(checkout_service, "get_store", lambda: fake)
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
+
+    response = client.post(CHECKOUT, json={
+        "shipping_address": {"name": "Laia Puig", "zip": "28001", "city": "Madrid"},
+    })
+
+    assert response.status_code == 200, response.text
+    order = fake.orders[response.json()["order_ids"][0]]
+    recipient = order["shipment"]["recipient"]
+    # Buyer fields are kept; missing ones come from the configurable demo defaults.
+    assert recipient["name"] == "Laia Puig"
+    assert recipient["zip"] == "28001" and recipient["city"] == "Madrid"
+    assert recipient["province"] == "Madrid"
+    assert recipient["street"] == "Carrer de la Prova 5"
+    assert recipient["country"] == "ES"
+
+
+def test_sandbox_keeps_a_us_buyer_address(monkeypatch):
+    sandbox(monkeypatch, SHIPSTATION_API_KEY="TEST_shipstation_key")
+    recipient = checkout_service._partner_recipient({
+        "name": "Ada Lovelace", "street": "1 Main St", "zip": "73301",
+        "city": "Austin", "province": "TX", "country": "US", "phone": "+1 512 555 0199",
+    })
+    assert recipient["name"] == "Ada Lovelace"
+    assert recipient["street"] == "1 Main St"
+    assert recipient["city"] == "Austin" and recipient["province"] == "TX"
+    assert recipient["zip"] == "73301" and recipient["country"] == "US"
+
+
 def test_partner_order_without_key_falls_back_to_mock(monkeypatch):
     sandbox(monkeypatch)
     shipment = shipping.new_partner_shipment("order-1", "express", RECIPIENT)
@@ -329,10 +379,12 @@ def test_partner_checkout_books_the_label_and_buyer_sees_the_timeline(monkeypatc
     assert order["shipment"]["provider_reference"] == "lbl_1"
     assert order["shipment"]["tracking_number"] == "1Z999AA10123456784"
     assert base64.b64decode(order["shipment"]["label"]["base64"]) == PDF_BYTES
-    # The buyer kept the postcode/city; the missing street came from the demo defaults.
+    # The sandbox carriers are US-only: the Spanish buyer address is replaced
+    # by the US demo recipient.
     ship_to = seen["payload"]["shipment"]["ship_to"]
-    assert ship_to["postal_code"] == "28001" and ship_to["city_locality"] == "Madrid"
-    assert ship_to["address_line1"] == "Carrer de la Prova 5"
+    assert ship_to["postal_code"] == "78701" and ship_to["city_locality"] == "Austin"
+    assert ship_to["address_line1"] == "200 Congress Ave"
+    assert ship_to["country_code"] == "US"
 
     buyer_view = client.get(f"/api/marketplace/orders/{body['order_ids'][0]}").json()
     shipment = buyer_view["shipment"]

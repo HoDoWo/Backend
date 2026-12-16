@@ -90,11 +90,16 @@ label through ShipStation API V2.
   `SHIPSTATION_CARRIER_ID` / `SHIPSTATION_SERVICE_CODE` / `SHIPSTATION_PACKAGE_CODE`, sender
   (`SHIPSTATION_SENDER_*`) and demo recipient (`SHIPSTATION_DEMO_*`) defaults.
 - Booking: `POST /v2/labels`. Without a pinned carrier/service the gateway auto-discovers the
-  first available service with `GET /v2/carriers`. The label PDF is downloaded and stored on
+  first available service with `GET /v2/carriers`. The payload includes an explicit `return_to`
+  (Stamps.com/USPS rejects labels without one). The label PDF is downloaded and stored on
   the shipment; the ShipStation `label_id` is saved as `provider_reference`.
 - Ship-to address: a hybrid of the buyer's checkout address when present and the demo
-  defaults for missing fields (app checkout does not yet have an address form). `carrier_name`
-  is mapped from ShipStation's `carrier_code` (UPS, USPS, FedEx, DHL, ...).
+  defaults for missing fields (app checkout does not yet have an address form). In sandbox
+  mode the defaults are a US demo address (Austin, TX) because the ShipStation sandbox only
+  has US carriers (UPS/FedEx/USPS) and rejects non-US origins/destinations; a non-US buyer
+  address is replaced by that demo recipient, while mock/live keep the Barcelona defaults.
+  A US buyer address is kept. `carrier_name` is mapped from ShipStation's `carrier_code`
+  (UPS, USPS, FedEx, DHL, ...).
 - Tracking: `GET /v2/labels/{label_id}/track`. Events are stored as `shipment.tracking_events`
   and mapped to the HoDoWo codes (`label_created`, `in_transit`, `out_for_delivery`,
   `ready_for_pickup`, `delivered`, `cancelled`). `GET /api/marketplace/orders[/{id}]` and

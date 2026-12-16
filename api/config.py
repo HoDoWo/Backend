@@ -384,6 +384,47 @@ def get_carrier_settings() -> CarrierSettings:
         seur_default = DEFAULT_SEUR_SANDBOX_BASE_URL
         correos_default = DEFAULT_CORREOS_SANDBOX_BASE_URL
 
+    # The ShipStation sandbox only has US carriers (UPS/FedEx/USPS), which reject
+    # non-US origins and destinations, so its defaults are a US demo address.
+    # Live/mock keep the Spanish HoDoWo address. Sender names need two words for
+    # Stamps.com labels.
+    if mode == "sandbox":
+        shipstation_defaults = {
+            "sender_name": "HoDoWo Team",
+            "sender_company": "HoDoWo",
+            "sender_phone": "+1 512 555 0100",
+            "sender_email": "no-reply@hodowo.com",
+            "sender_street": "100 Congress Ave",
+            "sender_city": "Austin",
+            "sender_province": "TX",
+            "sender_zip": "78701",
+            "sender_country": "US",
+            "demo_recipient_name": "Laia Puig",
+            "demo_street": "200 Congress Ave",
+            "demo_city": "Austin",
+            "demo_province": "TX",
+            "demo_zip": "78701",
+            "demo_phone": "+1 512 555 0101",
+        }
+    else:
+        shipstation_defaults = {
+            "sender_name": "HoDoWo Team",
+            "sender_company": "HoDoWo",
+            "sender_phone": "+34 600 000 000",
+            "sender_email": "no-reply@hodowo.com",
+            "sender_street": "Carrer de la Prova 1",
+            "sender_city": "Barcelona",
+            "sender_province": "Barcelona",
+            "sender_zip": "08001",
+            "sender_country": "ES",
+            "demo_recipient_name": "Laia Puig",
+            "demo_street": "Carrer de la Prova 5",
+            "demo_city": "Barcelona",
+            "demo_province": "Barcelona",
+            "demo_zip": "08001",
+            "demo_phone": "+34 600 000 000",
+        }
+
     shipstation_key = get_optional_env("SHIPSTATION_API_KEY")
     # Sandbox keys (TEST_...) and live keys must never be mixed up.
     if shipstation_key and mode == "live" and shipstation_key.startswith("TEST_"):
@@ -444,30 +485,53 @@ def get_carrier_settings() -> CarrierSettings:
             and (get_optional_env("SHIPSTATION_DEMO_TRACKING", "true") or "true").lower()
             not in ("0", "false", "no", "off")
         ),
-        shipstation_sender_name=get_optional_env("SHIPSTATION_SENDER_NAME", "HoDoWo"),
-        shipstation_sender_company=get_optional_env("SHIPSTATION_SENDER_COMPANY", "HoDoWo"),
-        shipstation_sender_phone=get_optional_env("SHIPSTATION_SENDER_PHONE", "+34 600 000 000"),
-        shipstation_sender_email=get_optional_env("SHIPSTATION_SENDER_EMAIL", "no-reply@hodowo.com"),
-        shipstation_sender_street=get_optional_env("SHIPSTATION_SENDER_STREET", "Carrer de la Prova 1"),
-        shipstation_sender_city=get_optional_env("SHIPSTATION_SENDER_CITY", "Barcelona"),
-        shipstation_sender_province=get_optional_env("SHIPSTATION_SENDER_PROVINCE", "Barcelona"),
-        shipstation_sender_zip=get_optional_env("SHIPSTATION_SENDER_ZIP", "08001"),
+        shipstation_sender_name=get_optional_env(
+            "SHIPSTATION_SENDER_NAME", shipstation_defaults["sender_name"]
+        ),
+        shipstation_sender_company=get_optional_env(
+            "SHIPSTATION_SENDER_COMPANY", shipstation_defaults["sender_company"]
+        ),
+        shipstation_sender_phone=get_optional_env(
+            "SHIPSTATION_SENDER_PHONE", shipstation_defaults["sender_phone"]
+        ),
+        shipstation_sender_email=get_optional_env(
+            "SHIPSTATION_SENDER_EMAIL", shipstation_defaults["sender_email"]
+        ),
+        shipstation_sender_street=get_optional_env(
+            "SHIPSTATION_SENDER_STREET", shipstation_defaults["sender_street"]
+        ),
+        shipstation_sender_city=get_optional_env(
+            "SHIPSTATION_SENDER_CITY", shipstation_defaults["sender_city"]
+        ),
+        shipstation_sender_province=get_optional_env(
+            "SHIPSTATION_SENDER_PROVINCE", shipstation_defaults["sender_province"]
+        ),
+        shipstation_sender_zip=get_optional_env(
+            "SHIPSTATION_SENDER_ZIP", shipstation_defaults["sender_zip"]
+        ),
         shipstation_sender_country=(
-            get_optional_env("SHIPSTATION_SENDER_COUNTRY", "ES") or "ES"
+            get_optional_env(
+                "SHIPSTATION_SENDER_COUNTRY", shipstation_defaults["sender_country"]
+            )
+            or shipstation_defaults["sender_country"]
         ).upper(),
         shipstation_demo_recipient_name=get_optional_env(
-            "SHIPSTATION_DEMO_RECIPIENT_NAME", "Laia Puig"
+            "SHIPSTATION_DEMO_RECIPIENT_NAME", shipstation_defaults["demo_recipient_name"]
         ),
         shipstation_demo_street=get_optional_env(
-            "SHIPSTATION_DEMO_STREET", "Carrer de la Prova 5"
+            "SHIPSTATION_DEMO_STREET", shipstation_defaults["demo_street"]
         ),
-        shipstation_demo_city=get_optional_env("SHIPSTATION_DEMO_CITY", "Barcelona"),
+        shipstation_demo_city=get_optional_env(
+            "SHIPSTATION_DEMO_CITY", shipstation_defaults["demo_city"]
+        ),
         shipstation_demo_province=get_optional_env(
-            "SHIPSTATION_DEMO_PROVINCE", "Barcelona"
+            "SHIPSTATION_DEMO_PROVINCE", shipstation_defaults["demo_province"]
         ),
-        shipstation_demo_zip=get_optional_env("SHIPSTATION_DEMO_ZIP", "08001"),
+        shipstation_demo_zip=get_optional_env(
+            "SHIPSTATION_DEMO_ZIP", shipstation_defaults["demo_zip"]
+        ),
         shipstation_demo_phone=get_optional_env(
-            "SHIPSTATION_DEMO_PHONE", "+34 600 000 000"
+            "SHIPSTATION_DEMO_PHONE", shipstation_defaults["demo_phone"]
         ),
     )
 

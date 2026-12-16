@@ -196,6 +196,14 @@ def _partner_recipient(address: dict[str, Any] | None) -> dict[str, Any]:
         return dict(address or {})
     address = address or {}
 
+    country = settings.shipstation_sender_country or "ES"
+    if settings.mode == "sandbox":
+        # ShipStation's sandbox only has US carriers (UPS/FedEx/USPS), so a
+        # non-US buyer address is replaced by the US demo address.
+        country = "US"
+        if str(address.get("country") or "").upper() != "US":
+            address = {}
+
     def pick(field: str, fallback: str) -> str:
         return str(address.get(field) or "").strip() or fallback
 
@@ -204,14 +212,14 @@ def _partner_recipient(address: dict[str, Any] | None) -> dict[str, Any]:
         "name": pick("name", settings.shipstation_demo_recipient_name),
         "street": pick("street", settings.shipstation_demo_street),
         "city": city,
-        "province": (
+        "province": pick("province", (
             settings.shipstation_demo_province
             if city == settings.shipstation_demo_city
             else city
-        ),
+        )),
         "zip": pick("zip", settings.shipstation_demo_zip),
         "phone": pick("phone", settings.shipstation_demo_phone),
-        "country": settings.shipstation_sender_country or "ES",
+        "country": country,
     }
 
 

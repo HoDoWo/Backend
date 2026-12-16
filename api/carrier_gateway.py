@@ -111,6 +111,17 @@ def _http_error(response: httpx.Response) -> str:
     detail = ""
     if isinstance(body, dict):
         detail = str(body.get("message") or body.get("error") or body.get("detail") or "")
+        errors = body.get("errors")
+        if not detail and isinstance(errors, list):
+            messages = []
+            for item in errors:
+                if isinstance(item, dict):
+                    message = str(item.get("message") or item.get("error_code") or "").strip()
+                else:
+                    message = str(item or "").strip()
+                if message:
+                    messages.append(message)
+            detail = "; ".join(messages)
     elif body:
         detail = str(body)
     detail = " ".join(detail.split())[:300]
@@ -633,6 +644,15 @@ class ShipStationProvider(_Provider):
 
     def _ship_to(self, recipient: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings
+        raw_country = str(recipient.get("country") or "").upper()
+        country = raw_country or str(
+            settings.shipstation_sender_country or DEFAULT_COUNTRY
+        ).upper()
+        if settings.mode == "sandbox" and raw_country != "US":
+            # ShipStation's sandbox only has US carriers (UPS/FedEx/USPS), which
+            # reject non-US addresses. Use the US demo recipient instead.
+            recipient = {}
+            country = "US"
         city = str(recipient.get("city") or "").strip() or settings.shipstation_demo_city
         province = str(
             recipient.get("province") or recipient.get("state") or ""
@@ -652,9 +672,7 @@ class ShipStationProvider(_Provider):
             "state_province": province,
             "postal_code": str(recipient.get("zip") or "").strip()
             or settings.shipstation_demo_zip,
-            "country_code": str(
-                recipient.get("country") or settings.shipstation_sender_country or DEFAULT_COUNTRY
-            ).upper(),
+            "country_code": country,
             "address_residential_indicator": "yes",
         }
 
@@ -705,16 +723,20 @@ class ShipStationProvider(_Provider):
              sender_zip: str | None) -> BookingResult:
         with _http_client(self.settings.timeout_seconds) as client:
             carrier_id, service_code = self._service(client)
+            ship_from = self._ship_from()
+            package = self._package(size)
+            if self.settings.shipstation_package_code:
+                package["package_code"] = self.settings.shipstation_package_code
             shipment: dict[str, Any] = {
                 "carrier_id": carrier_id,
                 "service_code": service_code,
                 "ship_date": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "ship_to": self._ship_to(recipient),
-                "ship_from": self._ship_from(),
-                "packages": [self._package(size)],
+                "ship_from": ship_from,
+                # Stamps.com (USPS) requires an explicit, complete return address.
+                "return_to": dict(ship_from),
+                "packages": [package],
             }
-            if self.settings.shipstation_package_code:
-                shipment["package_code"] = self.settings.shipstation_package_code
             payload = {
                 "shipment": shipment,
                 "label_format": "pdf",

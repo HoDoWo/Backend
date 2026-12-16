@@ -315,3 +315,10 @@ class SponsoredEventsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     events: List[SponsoredEventIn] = Field(min_length=1, max_length=200)
+
+
+# One-off donation (app-kotlin #20). 1 € to 500 € keeps the demo honest.
+class DonationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_cents: int = Field(ge=100, le=50000)

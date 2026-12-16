@@ -71,6 +71,7 @@ keys: the repository is public.
 | `RESEND_API_KEY` / `RESEND_FROM` | no | Resend transactional email for seller OTPs and invitations; preferred over SMTP |
 | `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
 | `HODOWO_PLATFORM_ADMIN_EMAILS` | no | Comma-separated seller emails allowed to approve or reject companies in the Seller Central *Company Reviews* view |
+| `SELLER_JWT_SECRET` | yes (for Seller Central) | Independent signing secret for seller session tokens; generate a strong random value |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |
@@ -523,7 +524,9 @@ signed-in user instead (default `10/minute`, `FORUM_RATE_LIMIT`).
 
 1. Import this repository as a Vercel project (root directory = repository root).
 2. Add the variables from the table under **Settings → Environment Variables**
-   (at least `OPENROUTER_API_KEY`, the JWT source, and `ALLOWED_ORIGINS`).
+   (at least `OPENROUTER_API_KEY`, the JWT source, `SELLER_JWT_SECRET` for
+   Seller Central, and `ALLOWED_ORIGINS`). A local `.env` file is not uploaded
+   to Vercel.
 3. Deploy. Vercel auto-detects the FastAPI app in `api/index.py` and serves
    every route from it (`/health`, `/api/*`); no custom routing is needed.
 

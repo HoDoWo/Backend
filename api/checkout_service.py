@@ -21,6 +21,7 @@ from typing import Any
 
 import carrier_gateway
 import config
+import fulfilment
 import logging_config
 import marketplace_store
 import shipping
@@ -182,8 +183,41 @@ def _priced_lines(uid: str, cart_items: list[dict[str, Any]]) -> list[dict[str, 
     return lines
 
 
+def _partner_recipient(address: dict[str, Any] | None) -> dict[str, Any]:
+    """Official-partner orders do not collect an address in the app today.
+
+    Keep whatever the buyer sent (name, street, postcode, city, phone) and fill
+    the missing fields with the configurable HoDoWo demo address, so ShipStation
+    always receives a complete ship-to block.
+    """
+    try:
+        settings = config.get_carrier_settings()
+    except config.ConfigurationError:
+        return dict(address or {})
+    address = address or {}
+
+    def pick(field: str, fallback: str) -> str:
+        return str(address.get(field) or "").strip() or fallback
+
+    city = pick("city", settings.shipstation_demo_city)
+    return {
+        "name": pick("name", settings.shipstation_demo_recipient_name),
+        "street": pick("street", settings.shipstation_demo_street),
+        "city": city,
+        "province": (
+            settings.shipstation_demo_province
+            if city == settings.shipstation_demo_city
+            else city
+        ),
+        "zip": pick("zip", settings.shipstation_demo_zip),
+        "phone": pick("phone", settings.shipstation_demo_phone),
+        "country": settings.shipstation_sender_country or "ES",
+    }
+
+
 def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], currency: str, simulated: bool,
-                  groups: dict[str, dict[str, Any]], payment_method: str | None):
+                  groups: dict[str, dict[str, Any]], payment_method: str | None,
+                  shipping_address: dict[str, Any] | None = None):
     by_seller: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for line in lines:
         by_seller[line["seller_id"]].append(line)
@@ -225,10 +259,19 @@ def _build_orders(uid: str, checkout_id: str, lines: list[dict[str, Any]], curre
                 "paid_at": None,
             }
         )
+        order = orders[-1]
         plan = group.get("shipment_plan")
         if plan:
-            order = orders[-1]
             order["shipment"] = shipping.new_shipment(order["order_id"], group["method"], **plan)
+        elif (
+            group.get("seller_kind") == fulfilment.PARTNER
+            and group.get("method") in shipping.PARTNER_METHODS
+        ):
+            # Official partners and HoDoWo parts: labelled through ShipStation
+            # when the order is paid (sandbox key) or with the mock fallback.
+            order["shipment"] = shipping.new_partner_shipment(
+                order["order_id"], group["method"], _partner_recipient(shipping_address)
+            )
         import pickup_codes  # noqa: PLC0415 - pickup_codes imports this module
 
         if pickup_codes.needs_code(orders[-1]):
@@ -336,7 +379,10 @@ def checkout(uid: str, selected_ids: list[str] | None = None, choices: dict[str,
         raise CheckoutError(422, f"the total must be at least {MIN_CHARGE_CENTS} cents")
 
     checkout_id = uuid.uuid4().hex
-    orders = _build_orders(uid, checkout_id, lines, settings.currency, not settings.enabled, groups, payment_method)
+    orders = _build_orders(
+        uid, checkout_id, lines, settings.currency, not settings.enabled, groups, payment_method,
+        shipping_address,
+    )
     for order in orders:
         store.save_order(order["order_id"], order)
 
@@ -474,8 +520,23 @@ def buyer_order(order: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _refresh_order_tracking(order: dict[str, Any]) -> None:
+    """Best-effort pull of the carrier tracking of a booked order."""
+    shipment = order.get("shipment")
+    if not isinstance(shipment, dict) or not shipment.get("provider"):
+        return
+    try:
+        if carrier_gateway.refresh_tracking(order):
+            get_store().update_order(order["order_id"], {"shipment": order["shipment"]})
+    except Exception:  # noqa: BLE001 - tracking must never hide an order
+        logger.exception("Could not refresh tracking for order %s", order.get("order_id"))
+
+
 def list_orders(uid: str) -> list[dict[str, Any]]:
-    orders = [buyer_order(order) for order in get_store().list_user_orders(uid, ORDER_HISTORY_LIMIT)]
+    orders = []
+    for order in get_store().list_user_orders(uid, ORDER_HISTORY_LIMIT):
+        _refresh_order_tracking(order)
+        orders.append(buyer_order(order))
     _add_missing_images(orders)
     return orders
 
@@ -504,6 +565,7 @@ def get_order(uid: str, order_id: str) -> dict[str, Any]:
         raise CheckoutError(404, "order not found")
     if order.get("uid") != uid:
         raise CheckoutError(403, "this order belongs to another user")
+    _refresh_order_tracking(order)
     result = buyer_order(order)
     _add_missing_images([result])
     return result

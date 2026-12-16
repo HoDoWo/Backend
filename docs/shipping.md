@@ -77,6 +77,42 @@ Like a locker or a Vinted pickup point, the parcel is given only to whoever show
   "wrong_pickup_code", "attempts_left"}`.
 - Real carriers (Correos, GLS, SEUR sandbox) use their own codes and tracking: none of this applies to them.
 
+## Official-partner orders (ShipStation API V2, sandbox)
+
+Official-partner products (`fulfilment.PARTNER`: new/part products sold by a partner or by
+`hodowo`) do not use the `ship:*` community flow. Checkout with `standard` or `express`
+creates a partner shipment (`carrier="shipstation"`) and, once the order is paid, books a
+label through ShipStation API V2.
+
+- Configuration: `SHIPSTATION_API_KEY` (sandbox `TEST_...` key; a production key is refused
+  outside `CARRIER_MODE=live`, and a `TEST_` key is refused in live mode),
+  `SHIPSTATION_BASE_URL` (default `https://api.shipstation.com/v2`), optional
+  `SHIPSTATION_CARRIER_ID` / `SHIPSTATION_SERVICE_CODE` / `SHIPSTATION_PACKAGE_CODE`, sender
+  (`SHIPSTATION_SENDER_*`) and demo recipient (`SHIPSTATION_DEMO_*`) defaults.
+- Booking: `POST /v2/labels`. Without a pinned carrier/service the gateway auto-discovers the
+  first available service with `GET /v2/carriers`. The label PDF is downloaded and stored on
+  the shipment; the ShipStation `label_id` is saved as `provider_reference`.
+- Ship-to address: a hybrid of the buyer's checkout address when present and the demo
+  defaults for missing fields (app checkout does not yet have an address form). `carrier_name`
+  is mapped from ShipStation's `carrier_code` (UPS, USPS, FedEx, DHL, ...).
+- Tracking: `GET /v2/labels/{label_id}/track`. Events are stored as `shipment.tracking_events`
+  and mapped to the HoDoWo codes (`label_created`, `in_transit`, `out_for_delivery`,
+  `ready_for_pickup`, `delivered`, `cancelled`). `GET /api/marketplace/orders[/{id}]` and
+  `GET /api/sellers/orders/{id}` refresh the tracking (best effort) and persist any change.
+- Sandbox demo timeline: ShipStation's sandbox does not simulate carrier scans. Unless
+  `SHIPSTATION_DEMO_TRACKING=false`, a sandbox booking advances the same local timeline as the
+  mock carrier once the seller marks the order shipped (label created, dropped off, in transit,
+  out for delivery, delivered; `SHIPPING_TEST_STEP_SECONDS` controls the step). Real carrier
+  events win whenever an environment provides them, and the demo timeline is never used in
+  live mode. In sandbox the tracking endpoint is not polled while the demo timeline is active,
+  keeping the demo inside ShipStation's 20 requests/minute sandbox limit.
+- Without a ShipStation key the booking falls back to the mock partner shipment
+  (`mode="mock"`, deterministic `SS...` tracking) and the existing simulated timeline.
+- Seller dashboard: `GET /api/sellers/orders/{id}` returns `tracking_events` and
+  `tracking_status`; `GET /api/sellers/orders/{id}/label?file_format=pdf` returns the carrier
+  label PDF (or the generated mock test label). Both require the seller session and company.
+
 ## Tests
 
-`tests/test_shipping.py`, `tests/test_cart_delivery.py`, `tests/test_pickup_codes.py`.
+`tests/test_shipping.py`, `tests/test_cart_delivery.py`, `tests/test_pickup_codes.py`,
+`tests/test_shipstation.py`, `tests/test_seller_orders.py`.

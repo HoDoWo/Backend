@@ -277,6 +277,9 @@ DEFAULT_SEUR_SANDBOX_BASE_URL = "https://servicios.apipre.seur.io"
 DEFAULT_SEUR_LIVE_BASE_URL = "https://servicios.api.seur.io"
 DEFAULT_CORREOS_SANDBOX_BASE_URL = "https://preregistroenviospre.correos.es/preregistroenvios"
 DEFAULT_CORREOS_LIVE_BASE_URL = "https://preregistroenvios.correos.es/preregistroenvios"
+# ShipStation API V2 (formerly ShipEngine). Sandbox and production share the
+# same host; the key decides the environment (sandbox keys start with TEST_).
+DEFAULT_SHIPSTATION_BASE_URL = "https://api.shipstation.com/v2"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -320,6 +323,33 @@ class CarrierSettings:
     correos_sender_phone: str
     correos_sender_email: str
 
+    shipstation_base_url: str
+    shipstation_api_key: str
+    # Empty means "auto-discover with GET /v2/carriers" (first available service).
+    shipstation_carrier_id: str
+    shipstation_service_code: str
+    shipstation_package_code: str
+    # The ShipStation sandbox does not simulate carrier scans: HoDoWo advances
+    # the demo timeline locally (never applied in live mode).
+    shipstation_demo_tracking: bool
+    shipstation_sender_name: str
+    shipstation_sender_company: str
+    shipstation_sender_phone: str
+    shipstation_sender_email: str
+    shipstation_sender_street: str
+    shipstation_sender_city: str
+    shipstation_sender_province: str
+    shipstation_sender_zip: str
+    shipstation_sender_country: str
+    # Official-partner orders do not collect a full address in the app: missing
+    # fields are filled with this demo address (a buyer postcode/name is kept).
+    shipstation_demo_recipient_name: str
+    shipstation_demo_street: str
+    shipstation_demo_city: str
+    shipstation_demo_province: str
+    shipstation_demo_zip: str
+    shipstation_demo_phone: str
+
 
 def _positive_float_env(name: str, default: float) -> float:
     raw = os.getenv(name, "").strip()
@@ -353,6 +383,17 @@ def get_carrier_settings() -> CarrierSettings:
     else:
         seur_default = DEFAULT_SEUR_SANDBOX_BASE_URL
         correos_default = DEFAULT_CORREOS_SANDBOX_BASE_URL
+
+    shipstation_key = get_optional_env("SHIPSTATION_API_KEY")
+    # Sandbox keys (TEST_...) and live keys must never be mixed up.
+    if shipstation_key and mode == "live" and shipstation_key.startswith("TEST_"):
+        raise ConfigurationError(
+            "SHIPSTATION_API_KEY must be a live key when CARRIER_MODE=live."
+        )
+    if shipstation_key and mode != "live" and not shipstation_key.startswith("TEST_"):
+        raise ConfigurationError(
+            "SHIPSTATION_API_KEY must be a sandbox key (TEST_...) unless CARRIER_MODE=live."
+        )
 
     return CarrierSettings(
         mode=mode,
@@ -390,6 +431,44 @@ def get_carrier_settings() -> CarrierSettings:
         correos_sender_zip=get_optional_env("CORREOS_SENDER_ZIP", "08001"),
         correos_sender_phone=get_optional_env("CORREOS_SENDER_PHONE"),
         correos_sender_email=get_optional_env("CORREOS_SENDER_EMAIL", "no-reply@hodowo.com"),
+        shipstation_base_url=(
+            get_optional_env("SHIPSTATION_BASE_URL", DEFAULT_SHIPSTATION_BASE_URL)
+            or DEFAULT_SHIPSTATION_BASE_URL
+        ).rstrip("/"),
+        shipstation_api_key=shipstation_key,
+        shipstation_carrier_id=get_optional_env("SHIPSTATION_CARRIER_ID"),
+        shipstation_service_code=get_optional_env("SHIPSTATION_SERVICE_CODE"),
+        shipstation_package_code=get_optional_env("SHIPSTATION_PACKAGE_CODE"),
+        shipstation_demo_tracking=(
+            mode != "live"
+            and (get_optional_env("SHIPSTATION_DEMO_TRACKING", "true") or "true").lower()
+            not in ("0", "false", "no", "off")
+        ),
+        shipstation_sender_name=get_optional_env("SHIPSTATION_SENDER_NAME", "HoDoWo"),
+        shipstation_sender_company=get_optional_env("SHIPSTATION_SENDER_COMPANY", "HoDoWo"),
+        shipstation_sender_phone=get_optional_env("SHIPSTATION_SENDER_PHONE", "+34 600 000 000"),
+        shipstation_sender_email=get_optional_env("SHIPSTATION_SENDER_EMAIL", "no-reply@hodowo.com"),
+        shipstation_sender_street=get_optional_env("SHIPSTATION_SENDER_STREET", "Carrer de la Prova 1"),
+        shipstation_sender_city=get_optional_env("SHIPSTATION_SENDER_CITY", "Barcelona"),
+        shipstation_sender_province=get_optional_env("SHIPSTATION_SENDER_PROVINCE", "Barcelona"),
+        shipstation_sender_zip=get_optional_env("SHIPSTATION_SENDER_ZIP", "08001"),
+        shipstation_sender_country=(
+            get_optional_env("SHIPSTATION_SENDER_COUNTRY", "ES") or "ES"
+        ).upper(),
+        shipstation_demo_recipient_name=get_optional_env(
+            "SHIPSTATION_DEMO_RECIPIENT_NAME", "Laia Puig"
+        ),
+        shipstation_demo_street=get_optional_env(
+            "SHIPSTATION_DEMO_STREET", "Carrer de la Prova 5"
+        ),
+        shipstation_demo_city=get_optional_env("SHIPSTATION_DEMO_CITY", "Barcelona"),
+        shipstation_demo_province=get_optional_env(
+            "SHIPSTATION_DEMO_PROVINCE", "Barcelona"
+        ),
+        shipstation_demo_zip=get_optional_env("SHIPSTATION_DEMO_ZIP", "08001"),
+        shipstation_demo_phone=get_optional_env(
+            "SHIPSTATION_DEMO_PHONE", "+34 600 000 000"
+        ),
     )
 
 

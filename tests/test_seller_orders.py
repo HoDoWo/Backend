@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 
 import pytest
@@ -201,3 +202,90 @@ def test_orders_require_an_active_seller_session():
         json={"status": "Shipped"},
     )
     assert patch_without_auth.status_code == 401
+
+
+def test_partner_order_shows_the_carrier_timeline_and_label():
+    seed_orders()
+    label_pdf = b"%PDF-1.4 shipstation sandbox label"
+    today = dt.datetime.now().replace(second=0, microsecond=0)
+    sellers._company_orders[COMPANY].append(
+        {
+            "id": "o-shipstation",
+            "customer": "buyer-1",
+            "items": [{"title": "Drain pump", "product_id": "p1", "quantity": 1}],
+            "total_cents": 2990,
+            "status": "paid",
+            "paid_at": int(today.timestamp() * 1000),
+            "created_at": today.isoformat(timespec="seconds"),
+            "shipment": {
+                "carrier": "shipstation",
+                "carrier_name": "UPS",
+                "service": "home",
+                "tracking_number": "1Z999AA10123456784",
+                "provider": "shipstation",
+                "provider_reference": "lbl_1",
+                "label": {
+                    "base64": base64.b64encode(label_pdf).decode(),
+                    "content_type": "application/pdf",
+                },
+                "tracking_events": [
+                    {
+                        "code": "label_created",
+                        "at": int(today.timestamp() * 1000),
+                        "description": "Label created",
+                    },
+                    {
+                        "code": "delivered",
+                        "at": int(today.timestamp() * 1000) + 60_000,
+                        "description": "Delivered to the recipient",
+                        "location": "Madrid, 28001, ES",
+                    },
+                ],
+            },
+        }
+    )
+
+    detail = client.get(
+        "/api/sellers/orders/o-shipstation",
+        params={"company_id": COMPANY},
+        headers=_AUTH,
+    )
+    assert detail.status_code == 200, detail.text
+    order = detail.json()["order"]
+    assert order["status_key"] == "delivered"
+    assert order["status_label"] == "Delivered"
+    assert order["carrier"] == "UPS"
+    assert order["tracking_number"] == "1Z999AA10123456784"
+    assert order["has_label"] is True
+    assert order["tracking_status"] == "delivered"
+    assert [event["code"] for event in order["tracking_events"]] == [
+        "label_created",
+        "delivered",
+    ]
+    assert order["tracking_events"][-1]["description"] == "Delivered to the recipient"
+    assert order["tracking_events"][-1]["location"] == "Madrid, 28001, ES"
+    assert order["tracking_events"][-1]["at_label"]
+
+    label = client.get(
+        "/api/sellers/orders/o-shipstation/label",
+        params={"company_id": COMPANY, "file_format": "pdf"},
+        headers=_AUTH,
+    )
+    assert label.status_code == 200
+    assert label.headers["content-type"].startswith("application/pdf")
+    assert label.content == label_pdf
+    assert 'filename="label-' in label.headers["content-disposition"]
+    assert ".pdf" in label.headers["content-disposition"]
+
+    anonymous = client.get(
+        "/api/sellers/orders/o-shipstation/label",
+        params={"company_id": COMPANY},
+    )
+    assert anonymous.status_code == 401
+
+    no_label = client.get(
+        "/api/sellers/orders/o-pending/label",
+        params={"company_id": COMPANY},
+        headers=_AUTH,
+    )
+    assert no_label.status_code == 409

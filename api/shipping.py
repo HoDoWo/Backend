@@ -89,8 +89,19 @@ CARRIERS: dict[str, dict[str, Any]] = {
         "days": (2, 4),
         "colour": (227, 6, 19),
     },
+    # Official-partner orders (standard/express) are labelled through ShipStation.
+    # Never offered in the community carrier list; present so the mock label
+    # renderer has a carrier entry when the sandbox key is not configured.
+    "shipstation": {
+        "name": "ShipStation (TEST)",
+        "service": HOME,
+        "prices": {},
+        "days": (1, 2),
+        "colour": (37, 0, 140),
+    },
 }
 METHOD_PREFIX = "ship:"
+PARTNER_METHODS = ("standard", "express")
 # Which catalogue is offered for the configured mode.
 MOCK_CARRIER_IDS = ("hodo_home", "hodo_point", "hodo_locker")
 REAL_CARRIER_IDS = ("correos_home", "gls_home", "seur_home")
@@ -275,6 +286,25 @@ def new_shipment(order_id: str, method: str, size: str, recipient: dict[str, Any
         "recipient": recipient,
         "point": point,
         "sender_zip": sender_zip,
+        "shipped_at": None,
+        "test": True,
+    }
+
+
+def new_partner_shipment(order_id: str, method: str, recipient: dict[str, Any]) -> dict[str, Any]:
+    """Shipment of an official-partner order (standard or express), labelled via ShipStation."""
+    carrier = CARRIERS["shipstation"]
+    digits = str(_seed("tracking", "shipstation", order_id)).rjust(15, "0")
+    return {
+        "carrier": "shipstation",
+        "carrier_name": carrier["name"],
+        "service": HOME,
+        "shipping_service": method,
+        "parcel_size": MEDIUM,
+        "tracking_number": f"SS{digits[:12]}",
+        "recipient": recipient,
+        "point": None,
+        "sender_zip": None,
         "shipped_at": None,
         "test": True,
     }

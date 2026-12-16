@@ -418,7 +418,16 @@ def handle_webhook(payload: bytes, signature_header: str | None) -> dict[str, An
 
 def _apply_payment_event(event: dict[str, Any], new_status: str) -> None:
     intent = event["data"]["object"]
-    checkout_id = (intent.get("metadata") or {}).get("checkout_id")
+    metadata = intent.get("metadata") or {}
+
+    # Donations share the webhook but not the order tables (#20).
+    if metadata.get("kind") == "donation":
+        import donations_service
+
+        donations_service.apply_payment_event(event, new_status)
+        return
+
+    checkout_id = metadata.get("checkout_id")
     if not checkout_id:
         logger.warning("Stripe event %s has no checkout_id, ignored", event["id"])
         return

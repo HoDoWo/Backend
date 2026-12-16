@@ -24,6 +24,7 @@ from endpoints import (  # noqa: E402
     checkout,
     chat_stream,
     conversations,
+    donations,
     energy,
     environmental_tip,
     events,
@@ -81,6 +82,7 @@ app.include_router(public_home.public_home_router)
 app.include_router(sellers.sellers_router)
 app.include_router(events.events_router)
 app.include_router(partner_stats.partner_stats_router)
+app.include_router(donations.donations_router)
 
 # Images of the curated seed products and parts (scripts/seed/*.csv image_url).
 # Public, like the listing photos: the app loads them without a token.

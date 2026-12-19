@@ -136,7 +136,7 @@ def test_chat_stream_answers_in_the_app_language(monkeypatch):
 def test_the_agent_is_built_with_the_language(monkeypatch):
     captured = {}
 
-    def fake_create_agent(llm, tools, system_prompt):
+    def fake_create_agent(llm, tools, system_prompt, **_kwargs):
         captured["prompt"] = system_prompt
         return object()
 

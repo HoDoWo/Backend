@@ -52,7 +52,7 @@ keys: the repository is public.
 |----------|----------|---------|
 | `OPENROUTER_API_KEY` | yes (for AI calls) | Calls to OpenRouter |
 | `OPENROUTER_MODEL` | no | Model id; defaults to `openrouter/free` |
-| `GEMINI_API_KEY` | no | Google AI Studio key used **only** by the AR calls (`/api/ar/scan`, `/api/guide/locate`); they fall back to OpenRouter when Gemini fails. Chat and the other AI features are unaffected |
+| `GEMINI_API_KEY` | no | Google AI Studio key. The AR calls (`/api/ar/scan`, `/api/guide/locate`) use it first and fall back to OpenRouter. The chat uses it as a fallback when OpenRouter fails (503 or 429 from the free models), then tries OpenRouter once more. Other AI features are unaffected |
 | `GEMINI_MODEL` | no | Gemini model for the AR calls; defaults to `gemini-flash-lite-latest` |
 | `KIE_API_KEY` | no | Kie.ai image overlay of the guides; without it the guide is returned without the annotated image |
 | `KIE_TIMEOUT_SECONDS` | no | Longest wait for one Kie image; also limited by the request budget |

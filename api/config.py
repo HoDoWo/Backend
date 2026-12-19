@@ -201,8 +201,8 @@ def get_ar_vision_llm():
 
     With ``GEMINI_API_KEY`` set they go straight to Gemini, and fall back to
     OpenRouter when Gemini fails (quota used up, outage). Without it they use
-    OpenRouter like the rest of the app. Chat and every other AI feature keep
-    using :func:`get_openrouter_llm` and are not affected.
+    OpenRouter like the rest of the app. The chat agent uses the same key only
+    as a fallback (see ``langchain_setup._chat_fallback_models``).
     """
     openrouter = get_openrouter_llm()
     api_key = get_optional_env("GEMINI_API_KEY")

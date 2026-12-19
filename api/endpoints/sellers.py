@@ -13,6 +13,7 @@ Business model:
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import html
 import os
@@ -24,10 +25,14 @@ from typing import Any, Literal, Optional
 from urllib.parse import quote
 
 import fastapi
+from fastapi import responses
 from fastapi.responses import HTMLResponse
+import carrier_gateway
 import logging_config
 import seller_auth
 import seller_telemetry
+import shipping
+import shipping_label
 from pydantic import BaseModel, Field
 
 logger = logging_config.get_logger(__name__)
@@ -186,6 +191,8 @@ def _save_company(company: dict[str, Any]) -> None:
     company_id = str(company.get("id") or "")
     if not company_id:
         return
+    tier = int(company.get("partner_tier") or 3)
+    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
     _registered_companies[company_id] = company
     db = _db()
     if db is not None:
@@ -195,7 +202,7 @@ def _save_company(company: dict[str, Any]) -> None:
                     **company,
                     "name": company.get("legal_name") or company.get("name") or company_id,
                     "active": _company_is_verified(company),
-                    "commission_pct": 0.08 if company.get("partner_tier") == 1 else 0.12,
+                    "commission_pct": 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01),
                 },
                 merge=True,
             )
@@ -1277,9 +1284,13 @@ _CARRIER_LABELS = {
     "gls": "GLS",
     "dhl": "DHL",
     "seur": "SEUR",
+    "ups": "UPS",
+    "usps": "USPS",
+    "fedex": "FedEx",
     "inpost": "InPost",
     "mondial_relay": "Mondial Relay",
     "howdowo_fleet": "Howdowo Fleet",
+    "shipstation": "ShipStation",
 }
 
 # Public tracking pages. They are only a convenience link; the label and the
@@ -1289,8 +1300,21 @@ _CARRIER_TRACKING_URLS = {
     "gls": "https://gls-group.com/ES/es/seguimiento-de-paquetes?match={tracking}",
     "dhl": "https://www.dhl.com/es-es/home/rastreo.html?tracking-id={tracking}",
     "seur": "https://www.seur.com/livetracking/?segOnlineIdentificador={tracking}",
+    "ups": "https://www.ups.com/track?tracknum={tracking}",
+    "usps": "https://tools.usps.com/go/TrackConfirmAction?tLabels={tracking}",
+    "fedex": "https://www.fedex.com/fedextrack/?trknbr={tracking}",
     "inpost": "https://inpost.es/pl/sledzenie/list/1/{tracking}",
     "mondial_relay": "https://www.mondialrelay.es/seguimiento-de-su-envio.htm?ens={tracking}",
+}
+
+_TRACKING_EVENT_LABELS = {
+    shipping.LABEL_CREATED: "Shipping label created",
+    shipping.DROPPED_OFF: "Dropped off at the carrier",
+    shipping.IN_TRANSIT: "In transit",
+    shipping.OUT_FOR_DELIVERY: "Out for delivery",
+    shipping.READY_FOR_PICKUP: "Ready for pickup",
+    shipping.DELIVERED: "Delivered",
+    shipping.CANCELLED: "Shipment cancelled",
 }
 
 _ORDER_SHIPPED_RE = re.compile(
@@ -1318,6 +1342,8 @@ def _carrier_key(raw: Any) -> str:
         return "mondial_relay"
     if "howdowo" in text or "fleet" in text:
         return "howdowo_fleet"
+    if "shipstation" in text:
+        return "shipstation"
     return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:40]
 
 
@@ -1406,6 +1432,56 @@ def _order_items_count(order: dict[str, Any], items: list[Any]) -> int:
     return max(1, len(items))
 
 
+def _order_tracking_events(
+    order: dict[str, Any], shipment: dict[str, Any], now: dt.datetime
+) -> list[dict[str, Any]]:
+    """The tracking timeline of an order: real carrier events, or the mock steps."""
+    raw: list[dict[str, Any]] = []
+    stored = shipment.get("tracking_events")
+    if isinstance(stored, list) and stored:
+        raw = [dict(event) for event in stored if isinstance(event, dict) and event.get("at")]
+    elif shipment:
+        paid_raw = order.get("paid_at")
+        paid_ms = (
+            int(paid_raw)
+            if isinstance(paid_raw, (int, float)) and not isinstance(paid_raw, bool) and paid_raw > 0
+            else None
+        )
+        if paid_ms:
+            try:
+                raw = [
+                    dict(event)
+                    for event in shipping.tracking_events(
+                        shipment, paid_ms, int(now.timestamp() * 1000)
+                    )
+                    if event.get("at")
+                ]
+            except Exception:  # noqa: BLE001 - a broken shipment must not hide the order
+                raw = []
+    events: list[dict[str, Any]] = []
+    for event in sorted(raw, key=lambda item: item.get("at") or 0):
+        try:
+            at = int(event.get("at"))
+        except (TypeError, ValueError):
+            continue
+        code = str(event.get("code") or shipping.IN_TRANSIT)
+        description = str(event.get("description") or "").strip() or _TRACKING_EVENT_LABELS.get(
+            code, code.replace("_", " ").title()
+        )
+        moment = dt.datetime.fromtimestamp(at / 1000, tz=dt.timezone.utc).astimezone()
+        events.append(
+            {
+                "code": code,
+                "at": at,
+                "at_iso": moment.isoformat(timespec="seconds"),
+                "at_label": _order_date_label(moment, at, now),
+                "description": description,
+                "location": str(event.get("location") or "").strip() or None,
+            }
+        )
+    return events
+
+
 def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> dict[str, Any]:
     """Return the stable order shape shared by the table, CSV and labels."""
     now = now or dt.datetime.now()
@@ -1425,7 +1501,10 @@ def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> d
         )
     )
     carrier_raw = _order_field(
-        order, "carrier", "shipping_carrier", default=shipment.get("carrier", "")
+        order,
+        "carrier",
+        "shipping_carrier",
+        default=shipment.get("carrier_name") or shipment.get("carrier", ""),
     )
     carrier_key = _carrier_key(carrier_raw)
     tracking_number = str(
@@ -1437,6 +1516,38 @@ def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> d
         )
         or ""
     ).strip()
+    tracking_events = _order_tracking_events(order, shipment, now)
+    # The carrier is the source of truth for the progress of a booked parcel.
+    if tracking_events and status_key != "returned":
+        last_code = tracking_events[-1]["code"]
+        if last_code == shipping.DELIVERED:
+            status_key = "delivered"
+            raw_status = _ORDER_STATUS_LABELS[status_key]
+        elif last_code in (
+            shipping.DROPPED_OFF,
+            shipping.IN_TRANSIT,
+            shipping.OUT_FOR_DELIVERY,
+            shipping.READY_FOR_PICKUP,
+        ):
+            status_key = "shipped"
+            raw_status = _ORDER_STATUS_LABELS[status_key]
+    destination_raw = _order_field(
+        order,
+        "destination",
+        "shipping_address",
+        "address",
+        default=shipment.get("destination", ""),
+    )
+    if not destination_raw:
+        recipient = shipment.get("recipient") if isinstance(shipment.get("recipient"), dict) else {}
+        destination_raw = _destination_text(
+            {
+                "street": recipient.get("street"),
+                "zip": recipient.get("zip"),
+                "city": recipient.get("city"),
+                "country": recipient.get("country"),
+            }
+        )
 
     created_raw = order.get("created_at")
     created = _parse_order_date(created_raw, now)
@@ -1469,15 +1580,7 @@ def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> d
             or order.get("buyer_email")
             or ""
         ),
-        "destination": _destination_text(
-            _order_field(
-                order,
-                "destination",
-                "shipping_address",
-                "address",
-                default=shipment.get("destination", ""),
-            )
-        ),
+        "destination": _destination_text(destination_raw),
         "items_count": _order_items_count(order, items),
         "total": _round_money(_order_total(order)),
         "status": raw_status,
@@ -1489,6 +1592,9 @@ def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> d
         "carrier_key": carrier_key,
         "tracking_number": tracking_number,
         "tracking_url": _tracking_url(carrier_key, tracking_number),
+        "tracking_events": tracking_events,
+        "tracking_status": tracking_events[-1]["code"] if tracking_events else "",
+        "has_label": bool(shipment.get("carrier") in shipping.CARRIERS),
         "label_url": str(order.get("label_url") or shipment.get("label_url") or ""),
         "weight_kg": _order_weight(order, shipment),
         "created_at": str(created_raw or ""),
@@ -2261,7 +2367,10 @@ def _load_company_orders(company_id: str) -> list[dict[str, Any]]:
                         "fulfillment_channel": data.get("fulfillment_channel")
                         or shipment.get("method")
                         or "",
-                        "carrier": data.get("carrier") or shipment.get("carrier") or "",
+                        "carrier": data.get("carrier")
+                        or shipment.get("carrier_name")
+                        or shipment.get("carrier")
+                        or "",
                         "tracking_number": data.get("tracking_number")
                         or shipment.get("tracking_number")
                         or "",
@@ -2285,6 +2394,18 @@ def _save_order_doc(company_id: str, order: dict[str, Any]) -> None:
         try:
             db.collection("orders").document(order["id"]).set(
                 {**order, "seller_id": company_id}, merge=True
+            )
+        except Exception:
+            pass
+
+
+def _persist_order_shipment(company_id: str, order: dict[str, Any]) -> None:
+    """Persist a tracking refresh of a single order without rewriting the rest."""
+    db = _db()
+    if db is not None:
+        try:
+            db.collection("orders").document(order["id"]).update(
+                {"shipment": order.get("shipment")}
             )
         except Exception:
             pass
@@ -3801,7 +3922,7 @@ async def get_seller_order(
     request: fastapi.Request,
     company_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Return a single normalized order, including label and tracking data."""
+    """Return a single normalized order, refreshing its carrier tracking when possible."""
     company_id = _require_company(request, company_id)
     order = next(
         (item for item in _load_company_orders(company_id) if item.get("id") == order_id),
@@ -3809,7 +3930,62 @@ async def get_seller_order(
     )
     if not order:
         raise fastapi.HTTPException(status_code=404, detail="Order not found.")
+    shipment = order.get("shipment")
+    if isinstance(shipment, dict) and shipment.get("provider"):
+        try:
+            if carrier_gateway.refresh_tracking(order):
+                _persist_order_shipment(company_id, order)
+        except Exception as exc:  # noqa: BLE001 - a carrier outage must not break the detail view
+            logger.warning("Could not refresh tracking for order %s: %s", order_id, exc)
     return {"order": _normalize_order(order)}
+
+
+@sellers_router.get("/orders/{order_id}/label")
+async def get_seller_order_label(
+    order_id: str,
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
+    file_format: Literal["png", "pdf"] = "pdf",
+):
+    """The shipping label of a company order (carrier PDF, or the mock test label)."""
+    company_id = _require_company(request, company_id)
+    order = next(
+        (item for item in _load_company_orders(company_id) if item.get("id") == order_id),
+        None,
+    )
+    if not order:
+        raise fastapi.HTTPException(status_code=404, detail="Order not found.")
+    shipment = order.get("shipment") if isinstance(order.get("shipment"), dict) else None
+    if not shipment:
+        raise fastapi.HTTPException(status_code=409, detail="This order has no shipping label yet.")
+    external = shipment.get("label") if isinstance(shipment.get("label"), dict) else {}
+    if external.get("base64"):
+        try:
+            content = base64.b64decode(external["base64"])
+        except (ValueError, TypeError) as exc:
+            raise fastapi.HTTPException(status_code=502, detail="The carrier label is unreadable.") from exc
+        media_type = str(external.get("content_type") or "application/pdf")
+    elif shipment.get("carrier") in shipping.CARRIERS:
+        label_order = {
+            **order,
+            "shipment": shipment,
+            "seller_name": order.get("seller_name") or company_id,
+        }
+        if file_format == "pdf":
+            content, media_type = shipping_label.pdf(label_order), "application/pdf"
+        else:
+            content, media_type = shipping_label.png(label_order), "image/png"
+    else:
+        raise fastapi.HTTPException(status_code=409, detail="This order has no shipping label yet.")
+    extension = "pdf" if media_type == "application/pdf" else "png"
+    return responses.Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="label-{order_id[:12]}.{extension}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @sellers_router.patch("/orders/{order_id}")
@@ -3852,6 +4028,10 @@ async def update_seller_order(
         order["delivered_at"] = timestamp
     if status_key == "returned" and not order.get("returned_at"):
         order["returned_at"] = timestamp
+    shipment = order.get("shipment")
+    if status_key == "shipped" and isinstance(shipment, dict) and not shipment.get("shipped_at"):
+        # Starts the mock tracking timeline of a fallback (non-carrier) shipment.
+        shipment["shipped_at"] = int(time.time() * 1000)
 
     _company_orders[company_id] = orders
     _save_order_doc(company_id, order)
@@ -3875,7 +4055,44 @@ async def seller_analytics(
 ) -> dict[str, Any]:
     """Store analytics computed from the seller's real orders and marketplace telemetry."""
     company_id = _require_company(request, company_id)
-    return _analytics_payload(company_id, range)
+    company = _get_company(company_id)
+    tier = int((company or {}).get("partner_tier") or 3)
+    if tier == 3:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail="Analytics access is restricted for Tier 3 / Standard sellers ($29/mo). Upgrade to Tier 2 ($79/mo) or Tier 1 ($199/mo) to unlock analytics.",
+        )
+    payload = _analytics_payload(company_id, range)
+    if tier == 2:
+        # Tier 2 sellers: Restrict AI Diagnostic Demand telemetry
+        payload["ai_demand_restricted"] = True
+        payload["total_ai_diagnostics"] = 0
+        payload["total_ai_matches"] = 0
+        payload["kpis"]["ai_diagnostics"] = 0
+        payload["kpis"]["ai_matches"] = 0
+        payload["kpis"]["ai_matched_orders"] = 0
+        payload["kpis"]["ai_matched_share"] = 0.0
+        payload["kpis"]["ai_matched_sparkline"] = [0.0] * len(payload.get("series", []))
+    else:
+        payload["ai_demand_restricted"] = False
+    return payload
+
+
+@sellers_router.patch("/companies/{company_id}/tier")
+async def update_company_tier(
+    company_id: str,
+    request: fastapi.Request,
+    tier: int = fastapi.Query(..., ge=1, le=3),
+) -> dict[str, Any]:
+    """Update a company's partner tier (1, 2, or 3)."""
+    session_company = _require_company(request, company_id)
+    company = _get_company(session_company)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    company["partner_tier"] = tier
+    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
+    _save_company(company)
+    return {"success": True, "company": _company_public(company)}
 
 
 @sellers_router.post("/telemetry", status_code=201)

@@ -1,4 +1,4 @@
-"""Carrier gateway: book Correos, GLS and SEUR parcels in test mode.
+"""Carrier gateway: book Correos, GLS, SEUR and ShipStation parcels in test mode.
 
 Three modes, selected with ``CARRIER_MODE``:
 
@@ -6,22 +6,26 @@ Three modes, selected with ``CARRIER_MODE``:
     The fictional HoDoWo carriers of ``shipping.py``. No network, deterministic
     tracking, used by default and by every test.
 ``sandbox``
-    The real carrier APIs of Correos, GLS and SEUR using their test
-    credentials. A carrier without credentials falls back to the mock one, so
-    the marketplace keeps working while the contract is being signed.
+    The real carrier APIs of Correos, GLS, SEUR and ShipStation (``TEST_`` key)
+    using their test credentials. A carrier without credentials falls back to
+    the mock one, so the marketplace keeps working while the contract is being
+    signed.
 ``live``
     Real credentials and real labels. It is never used for a simulated
     checkout: only a Stripe-confirmed order books a live shipment.
 
-The adapters use ``httpx`` directly so they can be tested with
-``httpx.MockTransport``. No secret is ever logged.
+Official-partner orders are labelled with ShipStation API V2; community
+sellers keep the Correos/GLS/SEUR adapters. The adapters use ``httpx``
+directly so they can be tested with ``httpx.MockTransport``. No secret is ever
+logged.
 
 Configuration lives in ``config.py`` and ``.env.example``: ``GLS_*``,
-``SEUR_*`` and ``CORREOS_*``. The test endpoints are:
+``SEUR_*``, ``CORREOS_*`` and ``SHIPSTATION_*``. The test endpoints are:
 
 * GLS ShipIT REST: the base URL and credentials are issued by GLS.
 * SEUR Atlas: ``https://servicios.apipre.seur.io``.
 * Correos: ``https://preregistroenviospre.correos.es/preregistroenvios``.
+* ShipStation V2: ``https://api.shipstation.com/v2``.
 """
 
 from __future__ import annotations
@@ -65,6 +69,10 @@ class BookingResult:
     tracking_url: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    # The carrier's own id for tracking later (ShipStation label_id, else the order id).
+    provider_reference: str | None = None
+    # Real carrier behind the platform, e.g. ShipStation's carrier_code ("ups" -> "UPS").
+    carrier_name: str | None = None
 
 
 def now_ms() -> int:
@@ -103,6 +111,17 @@ def _http_error(response: httpx.Response) -> str:
     detail = ""
     if isinstance(body, dict):
         detail = str(body.get("message") or body.get("error") or body.get("detail") or "")
+        errors = body.get("errors")
+        if not detail and isinstance(errors, list):
+            messages = []
+            for item in errors:
+                if isinstance(item, dict):
+                    message = str(item.get("message") or item.get("error_code") or "").strip()
+                else:
+                    message = str(item or "").strip()
+                if message:
+                    messages.append(message)
+            detail = "; ".join(messages)
     elif body:
         detail = str(body)
     detail = " ".join(detail.split())[:300]
@@ -568,10 +587,311 @@ def _xml_text(xml: str, tag: str) -> str | None:
     return None
 
 
+class ShipStationProvider(_Provider):
+    """ShipStation API V2 (sandbox ``TEST_`` key): labels and tracking for official partners.
+
+    Carriers are auto-discovered with ``GET /v2/carriers`` unless
+    ``SHIPSTATION_CARRIER_ID`` and ``SHIPSTATION_SERVICE_CODE`` are configured.
+    """
+
+    name = "shipstation"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.settings.shipstation_api_key and self.settings.shipstation_base_url)
+
+    def _url(self, path: str) -> str:
+        return f"{self.settings.shipstation_base_url.rstrip('/')}/{path.lstrip('/')}"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "API-Key": self.settings.shipstation_api_key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+
+    def _service(self, client: httpx.Client) -> tuple[str, str]:
+        """The carrier_id and service_code to book, from env or the account's carriers."""
+        carrier_id = self.settings.shipstation_carrier_id
+        service_code = self.settings.shipstation_service_code
+        if carrier_id and service_code:
+            return carrier_id, service_code
+        response = client.get(self._url("/carriers"), headers=self._headers())
+        if not response.is_success:
+            raise CarrierError(f"ShipStation carriers failed: {_http_error(response)}")
+        carriers = (response.json() or {}).get("carriers") or []
+        for carrier in carriers:
+            if not isinstance(carrier, dict):
+                continue
+            candidate = str(carrier.get("carrier_id") or "")
+            if carrier_id and candidate != carrier_id:
+                continue
+            services = [
+                item for item in (carrier.get("services") or [])
+                if isinstance(item, dict) and item.get("service_code")
+            ]
+            if service_code:
+                match = next(
+                    (item for item in services if str(item["service_code"]) == service_code),
+                    None,
+                )
+                if match:
+                    return candidate, str(match["service_code"])
+                continue
+            if candidate and services:
+                return candidate, str(services[0]["service_code"])
+        raise CarrierError("ShipStation has no carrier service available for this account")
+
+    def _ship_to(self, recipient: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings
+        raw_country = str(recipient.get("country") or "").upper()
+        country = raw_country or str(
+            settings.shipstation_sender_country or DEFAULT_COUNTRY
+        ).upper()
+        if settings.mode == "sandbox" and raw_country != "US":
+            # ShipStation's sandbox only has US carriers (UPS/FedEx/USPS), which
+            # reject non-US addresses. Use the US demo recipient instead.
+            recipient = {}
+            country = "US"
+        city = str(recipient.get("city") or "").strip() or settings.shipstation_demo_city
+        province = str(
+            recipient.get("province") or recipient.get("state") or ""
+        ).strip() or (
+            settings.shipstation_demo_province
+            if city == settings.shipstation_demo_city
+            else city
+        )
+        return {
+            "name": str(recipient.get("name") or "").strip()
+            or settings.shipstation_demo_recipient_name,
+            "phone": str(recipient.get("phone") or "").strip()
+            or settings.shipstation_demo_phone,
+            "address_line1": str(recipient.get("street") or "").strip()
+            or settings.shipstation_demo_street,
+            "city_locality": city,
+            "state_province": province,
+            "postal_code": str(recipient.get("zip") or "").strip()
+            or settings.shipstation_demo_zip,
+            "country_code": country,
+            "address_residential_indicator": "yes",
+        }
+
+    def _ship_from(self) -> dict[str, Any]:
+        settings = self.settings
+        return {
+            "name": settings.shipstation_sender_name,
+            "company_name": settings.shipstation_sender_company,
+            "phone": settings.shipstation_sender_phone,
+            "email": settings.shipstation_sender_email,
+            "address_line1": settings.shipstation_sender_street,
+            "city_locality": settings.shipstation_sender_city,
+            "state_province": settings.shipstation_sender_province,
+            "postal_code": settings.shipstation_sender_zip,
+            "country_code": settings.shipstation_sender_country or DEFAULT_COUNTRY,
+            "address_residential_indicator": "no",
+        }
+
+    def _package(self, size: str) -> dict[str, Any]:
+        limits = shipping.PARCEL_SIZES.get(size, shipping.PARCEL_SIZES[shipping.DEFAULT_SIZE])
+        length, width, height = (max(int(cm), 1) for cm in limits["max_cm"])
+        return {
+            "weight": {"value": round(_weight_kg(size), 2), "unit": "kilogram"},
+            "dimensions": {
+                "length": length, "width": width, "height": height, "unit": "centimeter",
+            },
+        }
+
+    def _download_label(self, client: httpx.Client, href: str) -> str | None:
+        """Download the PDF so the seller can print it without ShipStation's expiring URL."""
+        try:
+            headers: dict[str, str] = {}
+            try:
+                if httpx.URL(href).host == httpx.URL(self.settings.shipstation_base_url).host:
+                    headers["API-Key"] = self.settings.shipstation_api_key
+            except httpx.InvalidURL:
+                pass
+            response = client.get(href, headers=headers)
+            if response.is_success and response.content:
+                return base64.b64encode(response.content).decode("ascii")
+            logger.warning("ShipStation label download failed: %s", response.status_code)
+        except Exception:  # noqa: BLE001 - the booking stays valid with its URL
+            logger.exception("ShipStation label download failed")
+        return None
+
+    def book(self, *, order_id: str, service: str, size: str,
+             recipient: dict[str, Any], point: dict[str, Any] | None,
+             sender_zip: str | None) -> BookingResult:
+        with _http_client(self.settings.timeout_seconds) as client:
+            carrier_id, service_code = self._service(client)
+            ship_from = self._ship_from()
+            package = self._package(size)
+            if self.settings.shipstation_package_code:
+                package["package_code"] = self.settings.shipstation_package_code
+            shipment: dict[str, Any] = {
+                "carrier_id": carrier_id,
+                "service_code": service_code,
+                "ship_date": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "ship_to": self._ship_to(recipient),
+                "ship_from": ship_from,
+                # Stamps.com (USPS) requires an explicit, complete return address.
+                "return_to": dict(ship_from),
+                "packages": [package],
+            }
+            payload = {
+                "shipment": shipment,
+                "label_format": "pdf",
+                "label_layout": "4x6",
+                "label_download_type": "url",
+            }
+            response = client.post(self._url("/labels"), json=payload, headers=self._headers())
+            if not response.is_success:
+                raise CarrierError(f"ShipStation rejected the label: {_http_error(response)}")
+            data = response.json() or {}
+            tracking = str(data.get("tracking_number") or "")
+            if not tracking:
+                raise CarrierError("ShipStation returned no tracking number")
+            downloads = data.get("label_download") if isinstance(data.get("label_download"), dict) else {}
+            href = str(downloads.get("pdf") or downloads.get("href") or "")
+            label_base64 = self._download_label(client, href) if href else None
+        return BookingResult(
+            tracking_number=tracking,
+            provider=self.name,
+            label_base64=label_base64,
+            label_content_type="application/pdf",
+            label_url=href or None,
+            events=[{
+                "code": shipping.LABEL_CREATED,
+                "at": now_ms(),
+                "description": "Shipping label created",
+            }],
+            raw=data,
+            provider_reference=str(data.get("label_id") or "") or None,
+            carrier_name=_shipstation_carrier_name(
+                str(data.get("carrier_code") or ""), data.get("service_code")
+            ),
+        )
+
+    def tracking(self, shipment: dict[str, Any]) -> list[dict[str, Any]]:
+        label_id = str(shipment.get("provider_reference") or "")
+        if not label_id:
+            return []
+        with _http_client(self.settings.timeout_seconds) as client:
+            response = client.get(
+                self._url(f"/labels/{label_id}/track"), headers=self._headers()
+            )
+        if not response.is_success:
+            raise CarrierError(f"ShipStation tracking failed: {_http_error(response)}")
+        data = response.json() or {}
+        status = str(data.get("status_code") or "").upper()
+        events: list[dict[str, Any]] = []
+        raw_events = data.get("events") if isinstance(data.get("events"), list) else []
+        for item in raw_events:
+            if not isinstance(item, dict):
+                continue
+            description = str(item.get("description") or "").strip() or None
+            events.append({
+                "code": _shipstation_event_code(description),
+                "at": _iso_ms(item.get("occurred_at") or item.get("carrier_occurred_at")),
+                "description": description,
+                "location": _shipstation_location(item),
+            })
+        events.sort(key=lambda event: event["at"])
+        if not events and status:
+            # Sandbox tracking often reports a status without dates. Keep a usable
+            # timestamp (the booking time) so the timeline never loses the event.
+            raw_occurred = data.get("shipped_date") or data.get("actual_delivery_date")
+            occurred = _iso_ms(raw_occurred) if raw_occurred else 0
+            if occurred <= 0:
+                occurred = int(shipment.get("booked_at") or 0) or now_ms()
+            events.append({
+                "code": _shipstation_status_code(status),
+                "at": occurred,
+                "description": data.get("status_description"),
+            })
+        elif events and status == "DE":
+            events[-1] = {**events[-1], "code": shipping.DELIVERED}
+        elif events and status == "SP" and events[-1]["code"] in (
+            shipping.LABEL_CREATED, shipping.DROPPED_OFF, shipping.IN_TRANSIT,
+            shipping.OUT_FOR_DELIVERY,
+        ):
+            events[-1] = {**events[-1], "code": shipping.READY_FOR_PICKUP}
+        return events
+
+
+_SHIPSTATION_CARRIER_NAMES = {
+    "ups": "UPS",
+    "usps": "USPS",
+    "fedex": "FedEx",
+    "dhl_express": "DHL Express",
+    "dhl": "DHL",
+    "stamps_com": "Stamps.com",
+}
+
+
+def _shipstation_carrier_name(carrier_code: str, service_code: Any = None) -> str:
+    code = carrier_code.strip().lower()
+    if code in _SHIPSTATION_CARRIER_NAMES:
+        return _SHIPSTATION_CARRIER_NAMES[code]
+    if code:
+        return code.replace("_", " ").title()
+    prefix = str(service_code or "").split("_", 1)[0]
+    return prefix.replace("_", " ").title() or "ShipStation"
+
+
+def _shipstation_status_code(status: str) -> str:
+    return {
+        "AC": shipping.LABEL_CREATED,
+        "IT": shipping.IN_TRANSIT,
+        "DE": shipping.DELIVERED,
+        "EX": shipping.IN_TRANSIT,
+        "UN": shipping.LABEL_CREATED,
+        "NY": shipping.LABEL_CREATED,
+        "AT": shipping.OUT_FOR_DELIVERY,
+        "SP": shipping.READY_FOR_PICKUP,
+    }.get(status.upper(), shipping.IN_TRANSIT)
+
+
+def _shipstation_event_code(description: str | None) -> str:
+    text = (description or "").lower()
+    if "out for delivery" in text or "delivery attempt" in text:
+        return shipping.OUT_FOR_DELIVERY
+    if any(word in text for word in ("delivered", "signed for")):
+        return shipping.DELIVERED
+    if any(word in text for word in (
+        "available for pickup", "collection location", "pickup point",
+        "service point", "ready for pickup", "locker",
+    )):
+        return shipping.READY_FOR_PICKUP
+    if any(word in text for word in (
+        "label created", "order received", "information received",
+        "not yet in system", "shipment created", "accepted",
+    )):
+        return shipping.LABEL_CREATED
+    if any(word in text for word in (
+        "picked up", "dropped off", "received by carrier", "origin scan",
+    )):
+        return shipping.DROPPED_OFF
+    if any(word in text for word in ("cancel", "voided")):
+        return shipping.CANCELLED
+    return shipping.IN_TRANSIT
+
+
+def _shipstation_location(item: dict[str, Any]) -> str | None:
+    parts = [
+        item.get("city_locality"),
+        item.get("state_province"),
+        item.get("postal_code"),
+        item.get("country_code"),
+    ]
+    text = ", ".join(str(part).strip() for part in parts if str(part or "").strip())
+    return text or None
+
+
 _PROVIDERS: dict[str, Callable[[config.CarrierSettings], _Provider]] = {
     "gls": GlsProvider,
     "seur": SeurProvider,
     "correos": CorreosProvider,
+    "shipstation": ShipStationProvider,
 }
 
 
@@ -646,7 +966,15 @@ def book_for_order(order: dict[str, Any], *, allow_live: bool = True) -> dict[st
         else:
             logger.warning("Carrier %s label too large to store inline", provider.name)
 
-    return {
+    # The ShipStation sandbox never simulates carrier scans. In sandbox mode the
+    # demo timeline is advanced locally (label created -> delivered) while the
+    # label and tracking number are real sandbox ones.
+    demo_tracking = (
+        settings.mode != "live"
+        and provider.name == "shipstation"
+        and settings.shipstation_demo_tracking
+    )
+    result = {
         **shipment,
         "tracking_number": booking.tracking_number,
         "tracking_url": booking.tracking_url,
@@ -655,11 +983,19 @@ def book_for_order(order: dict[str, Any], *, allow_live: bool = True) -> dict[st
         "mode": settings.mode,
         "provider": provider.name,
         "test": settings.mode != "live",
-        "provider_reference": str(order.get("order_id") or ""),
+        # ShipStation tracks by its label_id, not by the marketplace order id.
+        "provider_reference": booking.provider_reference or str(order.get("order_id") or ""),
+        "carrier_name": booking.carrier_name or shipment.get("carrier_name"),
         "booked_at": now_ms(),
-        "tracking_events": booking.events or [],
         "fallback_reason": None,
     }
+    if demo_tracking:
+        # No stored events: shipping.tracking_events() simulates the timeline.
+        result.pop("tracking_events", None)
+        result["demo_tracking"] = True
+    else:
+        result["tracking_events"] = booking.events or []
+    return result
 
 
 def refresh_tracking(order: dict[str, Any]) -> bool:
@@ -667,8 +1003,11 @@ def refresh_tracking(order: dict[str, Any]) -> bool:
     shipment = order.get("shipment") or {}
     if not shipment.get("provider"):
         return False
+    if shipment.get("demo_tracking"):
+        # Sandbox has no carrier scans; the local demo timeline is the source.
+        return False
     settings = config.get_carrier_settings()
-    provider = provider_for(shipment.get("carrier"), settings)
+    provider = provider_for(shipment.get("provider") or shipment.get("carrier"), settings)
     if provider is None or not provider.configured:
         return False
     try:

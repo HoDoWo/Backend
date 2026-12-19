@@ -191,6 +191,8 @@ def _save_company(company: dict[str, Any]) -> None:
     company_id = str(company.get("id") or "")
     if not company_id:
         return
+    tier = int(company.get("partner_tier") or 3)
+    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
     _registered_companies[company_id] = company
     db = _db()
     if db is not None:
@@ -200,7 +202,7 @@ def _save_company(company: dict[str, Any]) -> None:
                     **company,
                     "name": company.get("legal_name") or company.get("name") or company_id,
                     "active": _company_is_verified(company),
-                    "commission_pct": 0.08 if company.get("partner_tier") == 1 else 0.12,
+                    "commission_pct": 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01),
                 },
                 merge=True,
             )
@@ -4053,7 +4055,44 @@ async def seller_analytics(
 ) -> dict[str, Any]:
     """Store analytics computed from the seller's real orders and marketplace telemetry."""
     company_id = _require_company(request, company_id)
-    return _analytics_payload(company_id, range)
+    company = _get_company(company_id)
+    tier = int((company or {}).get("partner_tier") or 3)
+    if tier == 3:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail="Analytics access is restricted for Tier 3 / Standard sellers ($29/mo). Upgrade to Tier 2 ($79/mo) or Tier 1 ($199/mo) to unlock analytics.",
+        )
+    payload = _analytics_payload(company_id, range)
+    if tier == 2:
+        # Tier 2 sellers: Restrict AI Diagnostic Demand telemetry
+        payload["ai_demand_restricted"] = True
+        payload["total_ai_diagnostics"] = 0
+        payload["total_ai_matches"] = 0
+        payload["kpis"]["ai_diagnostics"] = 0
+        payload["kpis"]["ai_matches"] = 0
+        payload["kpis"]["ai_matched_orders"] = 0
+        payload["kpis"]["ai_matched_share"] = 0.0
+        payload["kpis"]["ai_matched_sparkline"] = [0.0] * len(payload.get("series", []))
+    else:
+        payload["ai_demand_restricted"] = False
+    return payload
+
+
+@sellers_router.patch("/companies/{company_id}/tier")
+async def update_company_tier(
+    company_id: str,
+    request: fastapi.Request,
+    tier: int = fastapi.Query(..., ge=1, le=3),
+) -> dict[str, Any]:
+    """Update a company's partner tier (1, 2, or 3)."""
+    session_company = _require_company(request, company_id)
+    company = _get_company(session_company)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    company["partner_tier"] = tier
+    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
+    _save_company(company)
+    return {"success": True, "company": _company_public(company)}
 
 
 @sellers_router.post("/telemetry", status_code=201)

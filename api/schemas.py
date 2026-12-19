@@ -296,3 +296,29 @@ class FeedbackRequest(BaseModel):
     helpful: Optional[bool] = None
     message_id: Optional[str] = Field(default=None, max_length=128)
     comment: Optional[str] = Field(default=None, max_length=1000)
+
+
+# Sponsored performance events (Backend#97, app-kotlin #275). No personal data.
+class SponsoredEventIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["impression", "click", "add_to_cart", "checkout"]
+    product_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
+    partner: Optional[str] = Field(default=None, max_length=120)
+    partner_id: Optional[str] = Field(default=None, max_length=120)
+    campaign: Optional[str] = Field(default=None, max_length=120)
+    surface: str = Field(min_length=1, max_length=40)
+    timestamp: int = Field(ge=0)
+
+
+class SponsoredEventsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: List[SponsoredEventIn] = Field(min_length=1, max_length=200)
+
+
+# One-off donation (app-kotlin #20). 1 € to 500 € keeps the demo honest.
+class DonationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_cents: int = Field(ge=100, le=50000)

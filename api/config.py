@@ -566,3 +566,11 @@ messages_rate_limit = limiter.limit(
     os.getenv("MESSAGES_RATE_LIMIT", DEFAULT_MESSAGES_RATE_LIMIT).strip() or DEFAULT_MESSAGES_RATE_LIMIT,
     key_func=_user_or_ip,
 )
+
+# Sponsored impression/click batches from the app (#97). A busy screen sends a
+# batch every 30 s, so this is generous for a person and useless for a flood.
+DEFAULT_EVENTS_RATE_LIMIT = "120/minute"
+events_rate_limit = limiter.limit(
+    os.getenv("EVENTS_RATE_LIMIT", DEFAULT_EVENTS_RATE_LIMIT).strip() or DEFAULT_EVENTS_RATE_LIMIT,
+    key_func=_user_or_ip,
+)

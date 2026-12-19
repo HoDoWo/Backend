@@ -539,6 +539,14 @@ def _created(manual: dict[str, Any]) -> datetime:
     return value if isinstance(value, datetime) else datetime.min.replace(tzinfo=timezone.utc)
 
 
+def list_user_appliances(user_uid: str, limit: int = 20) -> list[dict[str, Any]]:
+    """The appliances a user registered in the Profile (users/{uid}/appliances), for targeted notifications."""
+    if not user_uid:
+        raise ValueError("authenticated user uid is required")
+    collection = get_firestore_client().collection("users").document(user_uid).collection("appliances")
+    return [{**(snapshot.to_dict() or {}), "id": snapshot.id} for snapshot in collection.limit(limit).stream()]
+
+
 def list_user_manuals(
     user_uid: str, limit: int, bookmarked_only: bool = False
 ) -> list[dict[str, Any]]:

@@ -1,0 +1,61 @@
+brand,model,category,energy_class,annual_kwh,water_l,noise_db,source
+Aurora,AW-107,washing machine,B,118,9000,74,Curated demo seed
+Aurora,AW-114,washing machine,A,92,8500,72,Curated demo seed
+Aurora,AW-121,washing machine,A,88,8200,70,Curated demo seed
+Kelvo,KW-128,washing machine,A+++,78,8000,68,Curated demo seed
+Kelvo,KW-135,washing machine,A++,84,8300,69,Curated demo seed
+Kelvo,KW-142,washing machine,A+++,76,7900,67,Curated demo seed
+Nordwind,NW-149,washing machine,C,135,9500,76,Curated demo seed
+Nordwind,NW-156,washing machine,B,121,9100,75,Curated demo seed
+Nordwind,NW-163,washing machine,A,95,8600,71,Curated demo seed
+Aurora,AD-170,dishwasher,A,210,2800,43,Curated demo seed
+Aurora,AD-177,dishwasher,B,245,2900,44,Curated demo seed
+Aurora,AD-184,dishwasher,A,205,2700,42,Curated demo seed
+Brezza,BD-191,dishwasher,C,290,3200,46,Curated demo seed
+Brezza,BD-198,dishwasher,B,250,3000,45,Curated demo seed
+Brezza,BD-205,dishwasher,A,215,2750,43,Curated demo seed
+Nordwind,ND-212,dishwasher,D,320,3400,48,Curated demo seed
+Nordwind,ND-219,dishwasher,C,285,3150,47,Curated demo seed
+Nordwind,ND-226,dishwasher,B,248,2980,44,Curated demo seed
+Kelvo,KF-233,refrigerator,A+++,145,,35,Curated demo seed
+Kelvo,KF-240,refrigerator,A++,168,,36,Curated demo seed
+Kelvo,KF-247,refrigerator,A+++,152,,35,Curated demo seed
+Brezza,BF-254,refrigerator,B,245,,39,Curated demo seed
+Brezza,BF-261,refrigerator,A,205,,38,Curated demo seed
+Brezza,BF-268,refrigerator,B,238,,39,Curated demo seed
+Nordwind,NF-275,refrigerator,D,310,,42,Curated demo seed
+Nordwind,NF-282,refrigerator,C,272,,41,Curated demo seed
+Nordwind,NF-289,refrigerator,B,240,,39,Curated demo seed
+Aurora,AO-296,oven,A,195,,,Curated demo seed
+Aurora,AO-303,oven,B,232,,,Curated demo seed
+Aurora,AO-310,oven,A,188,,,Curated demo seed
+Kelvo,KO-317,oven,A+,168,,,Curated demo seed
+Kelvo,KO-324,oven,A,190,,,Curated demo seed
+Kelvo,KO-331,oven,A+,172,,,Curated demo seed
+Brezza,BT-338,dryer,A,205,1500,66,Curated demo seed
+Brezza,BT-345,dryer,B,248,1600,67,Curated demo seed
+Brezza,BT-352,dryer,A,198,1480,65,Curated demo seed
+Nordwind,NT-359,dryer,C,305,1800,68,Curated demo seed
+Nordwind,NT-366,dryer,B,255,1650,67,Curated demo seed
+Nordwind,NT-373,dryer,A,208,1520,66,Curated demo seed
+Aurora,AM-380,microwave,A,62,,,Curated demo seed
+Aurora,AM-387,microwave,B,88,,,Curated demo seed
+Aurora,AM-394,microwave,A,58,,,Curated demo seed
+Kelvo,KM-401,microwave,A+,48,,,Curated demo seed
+Kelvo,KM-408,microwave,A,65,,,Curated demo seed
+Kelvo,KM-415,microwave,A+,51,,,Curated demo seed
+Brezza,BH-422,hob,A,175,,,Curated demo seed
+Brezza,BH-429,hob,B,215,,,Curated demo seed
+Brezza,BH-436,hob,A,168,,,Curated demo seed
+Nordwind,NH-443,hob,C,260,,,Curated demo seed
+Nordwind,NH-450,hob,B,220,,,Curated demo seed
+Nordwind,NH-457,hob,A,180,,,Curated demo seed
+Kelvo,KC-464,coffee machine,A,32,,,Curated demo seed
+Kelvo,KC-471,coffee machine,B,58,,,Curated demo seed
+Kelvo,KC-478,coffee machine,A,29,,,Curated demo seed
+Aurora,AC-485,coffee machine,A,35,,,Curated demo seed
+Aurora,AC-492,coffee machine,B,62,,,Curated demo seed
+Aurora,AC-499,coffee machine,A+,24,,,Curated demo seed
+Brezza,BC-506,coffee machine,B,55,,,Curated demo seed
+Brezza,BC-513,coffee machine,C,78,,,Curated demo seed
+Brezza,BC-520,coffee machine,B,60,,,Curated demo seed

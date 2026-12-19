@@ -209,9 +209,12 @@ class FakeForumStore:
 class FakePartnerStore:
     """In-memory stand-in for partner_store."""
 
-    def __init__(self, partners=None, products=None):
+    def __init__(self, partners=None, products=None, campaigns=None, clicks_today=None):
         self.partners: dict[str, dict] = copy.deepcopy(partners or {})
         self.products: dict[str, dict] = copy.deepcopy(products or {})
+        self.campaigns: dict[str, dict] = copy.deepcopy(campaigns or {})
+        self.clicks_today: dict[str, int] = dict(clicks_today or {})
+        self._next_campaign = 0
 
     def list_products(self):
         return [{**copy.deepcopy(p), "id": pid} for pid, p in self.products.items()]
@@ -235,6 +238,30 @@ class FakePartnerStore:
     def get_partner(self, partner_id):
         partner = self.partners.get(partner_id)
         return copy.deepcopy(partner) if partner is not None else None
+
+    # campaigns (#96)
+    def list_campaigns(self, partner_id=None):
+        return [
+            {**copy.deepcopy(campaign), "id": cid}
+            for cid, campaign in self.campaigns.items()
+            if not partner_id or campaign.get("partner_id") == partner_id
+        ]
+
+    def get_campaign(self, campaign_id):
+        campaign = self.campaigns.get(campaign_id)
+        return {**copy.deepcopy(campaign), "id": campaign_id} if campaign is not None else None
+
+    def create_campaign(self, data):
+        self._next_campaign += 1
+        campaign_id = f"camp{self._next_campaign}"
+        self.campaigns[campaign_id] = copy.deepcopy(data)
+        return campaign_id
+
+    def update_campaign(self, campaign_id, fields):
+        self.campaigns[campaign_id].update(copy.deepcopy(fields))
+
+    def today_clicks(self, day):
+        return dict(self.clicks_today)
 
 
 class FakeListingsStore:

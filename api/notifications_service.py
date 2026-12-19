@@ -139,7 +139,7 @@ def _sponsored(user: dict[str, Any], now: int, appliances: list[dict[str, Any]],
         product for product in partner_products.list_products(user, limit=partner_products.MAX_PAGE)["items"]
         if product.get("sponsored")
     ]
-    today = dt.datetime.fromtimestamp(now / 1000, tz=dt.UTC).date()
+    today = dt.datetime.fromtimestamp(now / 1000, tz=dt.timezone.utc).date()
     return smart_notifications.sponsored_item(products, appliances, searches, language, today)
 
 
@@ -171,7 +171,7 @@ def list_notifications(user: dict[str, Any], country: str | None = None, searche
     """
     uid = user["uid"]
     now = checkout_service.now_ms()
-    moment = now_at or dt.datetime.fromtimestamp(now / 1000, tz=dt.UTC)
+    moment = now_at or dt.datetime.fromtimestamp(now / 1000, tz=dt.timezone.utc)
     searches = smart_notifications.clean_searches(searches)
     appliances = _safely("appliances", firebase_store.list_user_appliances, uid)
     categories = smart_notifications.appliance_categories(appliances)

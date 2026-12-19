@@ -212,7 +212,7 @@ td {
 	</h2>
 
 	<h3>
-		Generated on Sat, 19 Dec 2026 19:13:53
+		Generated on Sat, 19 Dec 2026 19:29:58
 	</h3>
 
 	<h3>
@@ -245,7 +245,7 @@ td {
 					<div>Medium</div>
 				</td>
 				<td align="center">
-					<div>2</div>
+					<div>0</div>
 				</td>
 			</tr>
 			<tr>
@@ -296,16 +296,6 @@ td {
 					align="center">Number of Instances</th>
 			</tr>
 			<tr>
-				<td><a href="#10055">CSP: Wildcard Directive</a></td>
-				<td align="center" class="risk-2">Medium</td>
-				<td align="center">13</td>
-			</tr>
-			<tr>
-				<td><a href="#10055">CSP: style-src unsafe-inline</a></td>
-				<td align="center" class="risk-2">Medium</td>
-				<td align="center">13</td>
-			</tr>
-			<tr>
 				<td><a href="#10027">Information Disclosure - Suspicious Comments</a></td>
 				<td align="center" class="risk-0">Informational</td>
 				<td align="center">8</td>
@@ -326,955 +316,6 @@ td {
 
 	
 		<h3>Alert Detail</h3>
-		
-			<table class="results">
-				<tr height="24">
-					<th width="20%" class="risk-2"><a
-						id="10055"></a>
-						<div>Medium</div></th>
-					<th class="risk-2">CSP: Wildcard Directive</th>
-				</tr>
-				<tr>
-					<td width="20%">Description</td>
-					<td width="80%">
-							<div>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks. Including (but not limited to) Cross Site Scripting (XSS), and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page — covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</div>
-							
-						</td>
-				</tr>
-				<TR vAlign="top">
-					<TD colspan="2"></TD>
-				</TR>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NjUzNzE1NTYtODMwYy00OWVmLThlYTMtYWQ4YmM5MTFjYTJk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-YWM3Mjk0NGEtMTcwZi00OGU3LTlkNjctNTM5MzU0N2MwY2U4&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/">http://127.0.0.1:3000/</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-OWY3ZTYzNjEtMDJiMi00Y2UxLWE5ZjMtYjAwN2FmN2VmNmYz&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=384&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=384&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-Yzk1OWRlMDMtNTc1Yy00OGQ0LWE0NTYtOWUyOWQ0NjY0ZDlk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=640&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=640&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NDM1MTc5NzEtYjY5MC00OTU2LTg1YzAtMGQ4OGRkOWYyZWM0&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=750&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=750&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-M2YxODU1ODgtNjhlZC00NzVjLTg3ODEtNzYzMmFlNmE2NTY0&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=1200&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=1200&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-ZTIxYjg2ZDAtODg0Yi00OTY3LWE0ZWMtODQwNTcxNDliYWNl&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=640&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=640&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NGUyNTdhYzYtNzk1NS00YjI2LWFhN2YtOTNhOGEwOTAzNjY4&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/ai-ar-repair">http://127.0.0.1:3000/ai-ar-repair</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-OGZhYWJjZDYtZDQwNC00ZGUyLTkzM2QtOWRlMzMzZjFlYzJk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/marketplace">http://127.0.0.1:3000/marketplace</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MmM4MWM5ZWMtMGQyZi00MTAxLTg0N2UtNzJlZmJhMTE4ZGIz&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/robots.txt">http://127.0.0.1:3000/robots.txt</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-ZWJiMWE4MDMtOWE3NS00NGUxLThiNzUtYmU2M2NhNWJjZTk5&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller">http://127.0.0.1:3000/seller</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MDA1NzUwNDctN2RhZi00MTljLTk2MTEtNDRjOTMyZjE4Yzhi&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/sitemap.xml">http://127.0.0.1:3000/sitemap.xml</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MTE0YzhlYTktMjhhZS00N2MzLWFlNWQtMGQ0OWRmYjBiMmMx&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
-img-src, media-src</td>
-					</tr>
-				
-				<tr>
-					<td width="20%">Instances</td>
-					<td width="80%">13</td>
-				</tr>
-				<tr>
-					<td width="20%">Solution</td>
-					<td width="80%">
-							<div>Ensure that your web server, application server, load balancer, etc. is properly configured to set the Content-Security-Policy header.</div>
-							
-						</td>
-				</tr>
-				<tr>
-					<td width="20%">Reference</td>
-					<td width="80%">
-							<a href="https://www.w3.org/TR/CSP/">https://www.w3.org/TR/CSP/</a>
-							<br />
-						
-							<a href="https://caniuse.com/#search=content+security+policy">https://caniuse.com/#search=content+security+policy</a>
-							<br />
-						
-							<a href="https://content-security-policy.com/">https://content-security-policy.com/</a>
-							<br />
-						
-							<a href="https://github.com/HtmlUnit/htmlunit-csp">https://github.com/HtmlUnit/htmlunit-csp</a>
-							<br />
-						
-							<a href="https://developers.google.com/web/fundamentals/security/csp#policy_applies_to_a_wide_variety_of_resources">https://developers.google.com/web/fundamentals/security/csp#policy_applies_to_a_wide_variety_of_resources</a>
-							
-						</td>
-				</tr>
-				<tr>
-					<td width="20%">CWE Id</td>
-					<td width="80%"><a
-						href="https://cwe.mitre.org/data/definitions/693.html">693</a></td>
-				</tr>
-				<tr>
-					<td width="20%">WASC Id</td>
-					<td width="80%">15</td>
-				</tr>
-				<tr>
-					<td width="20%">Plugin Id</td>
-					<td width="80%"><a
-						href="https://www.zaproxy.org/docs/alerts/10055/">10055</a></td>
-				</tr>
-			</table>
-			<div class="spacer"></div>
-		
-			<table class="results">
-				<tr height="24">
-					<th width="20%" class="risk-2"><a
-						id="10055"></a>
-						<div>Medium</div></th>
-					<th class="risk-2">CSP: style-src unsafe-inline</th>
-				</tr>
-				<tr>
-					<td width="20%">Description</td>
-					<td width="80%">
-							<div>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks. Including (but not limited to) Cross Site Scripting (XSS), and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page — covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</div>
-							
-						</td>
-				</tr>
-				<TR vAlign="top">
-					<TD colspan="2"></TD>
-				</TR>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NjUzNzE1NTYtODMwYy00OWVmLThlYTMtYWQ4YmM5MTFjYTJk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-YWM3Mjk0NGEtMTcwZi00OGU3LTlkNjctNTM5MzU0N2MwY2U4&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/">http://127.0.0.1:3000/</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-OWY3ZTYzNjEtMDJiMi00Y2UxLWE5ZjMtYjAwN2FmN2VmNmYz&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=384&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=384&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-Yzk1OWRlMDMtNTc1Yy00OGQ0LWE0NTYtOWUyOWQ0NjY0ZDlk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=640&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=640&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NDM1MTc5NzEtYjY5MC00OTU2LTg1YzAtMGQ4OGRkOWYyZWM0&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=750&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=750&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-M2YxODU1ODgtNjhlZC00NzVjLTg3ODEtNzYzMmFlNmE2NTY0&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=1200&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=1200&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-ZTIxYjg2ZDAtODg0Yi00OTY3LWE0ZWMtODQwNTcxNDliYWNl&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=640&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Flogo.2-81b022zc0oh.png&amp;w=640&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-NGUyNTdhYzYtNzk1NS00YjI2LWFhN2YtOTNhOGEwOTAzNjY4&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/ai-ar-repair">http://127.0.0.1:3000/ai-ar-repair</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-OGZhYWJjZDYtZDQwNC00ZGUyLTkzM2QtOWRlMzMzZjFlYzJk&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/marketplace">http://127.0.0.1:3000/marketplace</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MmM4MWM5ZWMtMGQyZi00MTAxLTg0N2UtNzJlZmJhMTE4ZGIz&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/robots.txt">http://127.0.0.1:3000/robots.txt</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-ZWJiMWE4MDMtOWE3NS00NGUxLThiNzUtYmU2M2NhNWJjZTk5&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller">http://127.0.0.1:3000/seller</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MDA1NzUwNDctN2RhZi00MTljLTk2MTEtNDRjOTMyZjE4Yzhi&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/sitemap.xml">http://127.0.0.1:3000/sitemap.xml</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%">content-security-policy</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">default-src &#39;self&#39;; script-src &#39;self&#39; &#39;nonce-MTE0YzhlYTktMjhhZS00N2MzLWFlNWQtMGQ0OWRmYjBiMmMx&#39; &#39;strict-dynamic&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob: https:; media-src &#39;self&#39; data: blob: https:; font-src &#39;self&#39; https://fonts.gstatic.com; connect-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;; upgrade-insecure-requests</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">style-src includes unsafe-inline.</td>
-					</tr>
-				
-				<tr>
-					<td width="20%">Instances</td>
-					<td width="80%">13</td>
-				</tr>
-				<tr>
-					<td width="20%">Solution</td>
-					<td width="80%">
-							<div>Ensure that your web server, application server, load balancer, etc. is properly configured to set the Content-Security-Policy header.</div>
-							
-						</td>
-				</tr>
-				<tr>
-					<td width="20%">Reference</td>
-					<td width="80%">
-							<a href="https://www.w3.org/TR/CSP/">https://www.w3.org/TR/CSP/</a>
-							<br />
-						
-							<a href="https://caniuse.com/#search=content+security+policy">https://caniuse.com/#search=content+security+policy</a>
-							<br />
-						
-							<a href="https://content-security-policy.com/">https://content-security-policy.com/</a>
-							<br />
-						
-							<a href="https://github.com/HtmlUnit/htmlunit-csp">https://github.com/HtmlUnit/htmlunit-csp</a>
-							<br />
-						
-							<a href="https://developers.google.com/web/fundamentals/security/csp#policy_applies_to_a_wide_variety_of_resources">https://developers.google.com/web/fundamentals/security/csp#policy_applies_to_a_wide_variety_of_resources</a>
-							
-						</td>
-				</tr>
-				<tr>
-					<td width="20%">CWE Id</td>
-					<td width="80%"><a
-						href="https://cwe.mitre.org/data/definitions/693.html">693</a></td>
-				</tr>
-				<tr>
-					<td width="20%">WASC Id</td>
-					<td width="80%">15</td>
-				</tr>
-				<tr>
-					<td width="20%">Plugin Id</td>
-					<td width="80%"><a
-						href="https://www.zaproxy.org/docs/alerts/10055/">10055</a></td>
-				</tr>
-			</table>
-			<div class="spacer"></div>
 		
 			<table class="results">
 				<tr height="24">
@@ -1595,6 +636,130 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
+						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=32&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=32&amp;q=75</a></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Method</td>
+						<td width="80%">GET</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Parameter</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Attack</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Evidence</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;ZjU0NmJkNmMtM2EzZC00YzUzLTllZWMtNzI5M2FmNzgyNDM5&quot;&gt;&lt;/script&gt;</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Other Info</td>
+						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
+					</tr>
+				
+					<tr>
+						<td width="20%"
+							class="indent1">URL</td>
+						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=48&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=48&amp;q=75</a></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Method</td>
+						<td width="80%">GET</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Parameter</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Attack</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Evidence</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NTU2NjQ2MDEtYTFiNy00OWY4LTgzODAtMTkyZGYxOGYxY2E0&quot;&gt;&lt;/script&gt;</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Other Info</td>
+						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
+					</tr>
+				
+					<tr>
+						<td width="20%"
+							class="indent1">URL</td>
+						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=64&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=64&amp;q=75</a></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Method</td>
+						<td width="80%">GET</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Parameter</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Attack</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Evidence</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NDIxZTRhNmQtMDQwOS00MDM1LTgyMDItODRhN2MyYWJjNTk5&quot;&gt;&lt;/script&gt;</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Other Info</td>
+						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
+					</tr>
+				
+					<tr>
+						<td width="20%"
+							class="indent1">URL</td>
+						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=96&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fchat.2lwlgzn-2ejq2.png&amp;w=96&amp;q=75</a></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Method</td>
+						<td width="80%">GET</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Parameter</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Attack</td>
+						<td width="80%"></td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Evidence</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;OGI5ZDMxZWQtZTk1Mi00NjNjLWIwNjMtOTZjN2I2NTljZDAx&quot;&gt;&lt;/script&gt;</td>
+					</tr>
+					<tr>
+						<td width="20%"
+							class="indent2">Other Info</td>
+						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
+					</tr>
+				
+					<tr>
+						<td width="20%"
+							class="indent1">URL</td>
 						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1080&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1080&amp;q=75</a></td>
 					</tr>
 					<tr>
@@ -1615,100 +780,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MjZkNGY0ODYtZjAzZi00MTNjLThiMjUtMDJmMWM1MmYxMjdm&quot;&gt;&lt;/script&gt;</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1200&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1200&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;ZjE1ODViOTUtZTI2NC00MjNmLWFkODgtYjUzMGVhN2NmODY1&quot;&gt;&lt;/script&gt;</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1920&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=1920&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NzYzMjM0OGYtOTg3OC00ZmY1LTk3YmEtNDViNDNhMGUwNDEx&quot;&gt;&lt;/script&gt;</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=2048&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=2048&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NGUyZWUyZjctYWNiMi00YzEwLTgyYmYtMWMzYWQ1ZWRhMTIx&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;ZTRiZDYyMjYtOTMyYy00OTRhLWEwNjMtMjg2YzYxZmY5ZjNm&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1739,7 +811,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NGUzOWU2NmEtODg0MC00ODU4LWJkZGUtODZmZmZkZjhlN2Ey&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NDBkNGMyYTItYmY4OC00MDQ5LTk3YjEtYzQ0MjAzM2I4NGFl&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1770,38 +842,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;Yzk1OWRlMDMtNTc1Yy00OGQ0LWE0NTYtOWUyOWQ0NjY0ZDlk&quot;&gt;&lt;/script&gt;</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Other Info</td>
-						<td width="80%">No links have been found while there are scripts, which is an indication that this is a modern web application.</td>
-					</tr>
-				
-					<tr>
-						<td width="20%"
-							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=3840&amp;q=75">http://127.0.0.1:3000/%2F_next%2Fstatic%2Fmedia%2Fdiagnosis.3rec_jkpdb-bu.png&amp;w=3840&amp;q=75</a></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Method</td>
-						<td width="80%">GET</td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Parameter</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Attack</td>
-						<td width="80%"></td>
-					</tr>
-					<tr>
-						<td width="20%"
-							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MTFkYzI5OTktNTYzYS00YWQxLWI0NjEtZTBlYWQzM2RhNjQ4&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MGFkZWIwMWEtMjhkMC00NDI3LWE5YWEtNGE3MjhiMTgwNTcy&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1832,7 +873,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NDM1MTc5NzEtYjY5MC00OTU2LTg1YzAtMGQ4OGRkOWYyZWM0&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MDljZDczMmEtY2FiMy00Zjk5LWJlYzEtNjMwYzYwN2RkNzBh&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1863,7 +904,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;M2YxODU1ODgtNjhlZC00NzVjLTg3ODEtNzYzMmFlNmE2NTY0&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MjQ5M2VhNWMtZWYwMS00NjMxLWIzODgtNjNiMDExZmU2MmRk&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1894,7 +935,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MGVjMGFjNDctZWUxYy00Yzc1LWI3MWMtMTk1ZDBkMjQ5NjRj&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NWFjZjNmYzgtYzZlMy00MzYyLWFiZWQtZGU0M2FlZDk1MjA5&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1925,7 +966,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;ZTIxYjg2ZDAtODg0Yi00OTY3LWE0ZWMtODQwNTcxNDliYWNl&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;N2IyYmI5MzktMGIxYy00YjQzLTgyMzktOGM2NTg3MTMyNTgy&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1956,7 +997,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NGUyNTdhYzYtNzk1NS00YjI2LWFhN2YtOTNhOGEwOTAzNjY4&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;YmNmOGQ0MzQtNzI0OS00YjBkLWI2MWEtMWFlY2VjMDM0Yzhh&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -1987,7 +1028,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;ZWJiMWE4MDMtOWE3NS00NGUxLThiNzUtYmU2M2NhNWJjZTk5&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;NWIyNzFiYjAtNWRhMi00Yjk4LTk0YjctMjY3NDFlZmZkZjcy&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -2018,7 +1059,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent2">Evidence</td>
-						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;MTE0YzhlYTktMjhhZS00N2MzLWFlNWQtMGQ0OWRmYjBiMmMx&quot;&gt;&lt;/script&gt;</td>
+						<td width="80%">&lt;script src=&quot;/_next/static/chunks/24pmacv9f6q9n.js&quot; async=&quot;&quot; nonce=&quot;YTQwNmI0NWEtOTdlYi00YWVmLWIzMDAtMzI5YTBlNWNkYzY0&quot;&gt;&lt;/script&gt;</td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47555,7 +46596,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47586,7 +46627,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47617,7 +46658,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47648,7 +46689,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47679,7 +46720,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47710,7 +46751,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47741,7 +46782,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47772,7 +46813,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47803,7 +46844,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47834,7 +46875,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47865,7 +46906,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"
@@ -47896,7 +46937,7 @@ img-src, media-src</td>
 					<tr>
 						<td width="20%"
 							class="indent1">URL</td>
-						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=register">http://127.0.0.1:3000/seller/login?tab=register</a></td>
+						<td width="80%"><a href="http://127.0.0.1:3000/seller/login?tab=login">http://127.0.0.1:3000/seller/login?tab=login</a></td>
 					</tr>
 					<tr>
 						<td width="20%"

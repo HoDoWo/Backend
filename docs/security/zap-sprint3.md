@@ -24,7 +24,7 @@ change a tier, which password is public).
 | Risk | API before | API after | Web before | Web after |
 |---|---|---|---|---|
 | High | 0 (1 false positive, marked since Sprint 2) | 0 | 0 | 0 |
-| Medium | 0 | 0 | 3 | 2 (accepted, below) |
+| Medium | 0 | 0 | 3 | **0** |
 | Low | 1 | 1 (reviewed, below) | 0 | 0 |
 | Informational | 3 | 3 | 3 | 3 |
 
@@ -42,14 +42,14 @@ change a tier, which password is public).
 | **Analytics events without signing in.** `POST /api/sellers/telemetry` accepted events, with any revenue and user id, for any company, so anyone could change another company's analytics. | Medium (A01) | A seller of that company or a signed-in app user; the user id comes from the token, not from the body. | `Analytics event for another company without signing in`: 201 → 401; `for company B from seller A`: 201 → 403 |
 | **Tier changed by any seller.** `PATCH /api/sellers/companies/{id}/tier` let a seller who is not an administrator change the company tier, which also unlocks the analytics of Tier 1 and 2. | Low (A01) | Company administrators only, and only for their own company. | `Non-admin seller changes the company tier`: 200 → 403 |
 | **Seller session accepted as an app user.** With the same `JWT_SECRET` for both, a seller session or a company review link was accepted by the app API as a user. On Vercel the app uses Firebase keys (`JWT_JWKS_URL`), so this needed a configuration mistake. | Low (A07) | The app API refuses tokens of type `seller` and `company_review`. | `Seller session on the app cart`: 200 → 401 |
-| **Web: inline scripts allowed.** The Content Security Policy of the portal allowed `'unsafe-inline'` scripts, so an injected script would run. | Medium (A03 Injection, A05) | Every page gets a new nonce in `src/proxy.ts` and only the scripts Next.js renders with it run (`'strict-dynamic'`). The pages are rendered per request (`connection()` in the root layout). Checked in Chrome: every page loads and the seller can sign in with no CSP error. | ZAP `CSP: script-src unsafe-inline`: 12 → 0 |
+| **Web: inline scripts allowed.** The Content Security Policy of the portal allowed `'unsafe-inline'` scripts, so an injected script would run. | Medium (A03 Injection, A05) | Every page gets a new nonce in `src/proxy.ts` and only the scripts Next.js renders with it run (`'strict-dynamic'`). The pages are rendered per request (`connection()` in the root layout). | ZAP `CSP: script-src unsafe-inline`: 12 → 0 |
+| **Web: inline styles allowed.** `style-src` allowed `'unsafe-inline'`, so an injected `<style>` would apply. | Medium (A05) | `<style>` elements need the nonce; only `style=""` attributes, which React writes and which cannot load anything, keep `'unsafe-inline'` (`style-src-attr`). | ZAP `CSP: style-src unsafe-inline`: 12 → 0 |
+| **Web: images and videos from any https host.** `img-src` and `media-src` allowed `https:`. | Medium (A05) | Only this site, `data:`/`blob:` previews, the backend and the Google hosts of the stored product photos. | ZAP `CSP: Wildcard Directive`: 12 → 0 |
 
 ### Alerts reviewed and accepted
 
 | Alert | Where | Verdict |
 |---|---|---|
-| Medium – CSP: Wildcard Directive | web pages: `img-src` and `media-src` allow `https:` | Accepted. Product photos come from partner feeds on any host; an image cannot run code. Scripts, styles, frames and connections stay on the site. |
-| Medium – CSP: style-src unsafe-inline | web pages | Accepted. React renders `style=""` attributes, which a nonce cannot cover; inline styles cannot run code. |
 | Low – Timestamp Disclosure | `GET /api/ai/limits` | False positive: the time is when the user's AI limit resets, which the app shows. |
 | Informational – Sensitive Information in URL | `GET /api/sellers/companies/review/decision?token=` | Expected: the link in the review email carries a signed token, valid 72 hours and for one action. |
 | Informational – User Agent Fuzzer, Modern Web Application, Suspicious Comments, Authentication Request Identified | all | Expected. |
@@ -66,6 +66,9 @@ Full reports: API [before](zap-sprint3-api-2026-12-19-before.html) ·
   gets more attempts. A shared store (Firestore or Redis) would close that.
 - A tier change is still free: when the subscriptions are paid, the change must
   go through the payment, not through this endpoint.
+- The web pages were checked in Chrome after the CSP change: every page loads, the seller signs in and
+  opens the dashboard and the add-product page with no CSP error. A product photo on a host that is not
+  in `IMAGE_HOSTS` (`src/proxy.ts`) would not show: add the host there.
 - Nothing was scanned on production. A scan of a Vercel preview needs the
   preview URL, a Firebase test user and the seller session of a test company.
 

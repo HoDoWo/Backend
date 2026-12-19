@@ -72,6 +72,7 @@ keys: the repository is public.
 | `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
 | `HODOWO_PLATFORM_ADMIN_EMAILS` | no | Comma-separated seller emails allowed to approve or reject companies in the Seller Central *Company Reviews* view |
 | `SELLER_JWT_SECRET` | yes (for Seller Central) | Independent signing secret for seller session tokens; generate a strong random value |
+| `HODOWO_DEMO_SELLER_PASSWORD` | no | Password of the demo Seller Central administrator, at least 12 characters; without it the demo account cannot sign in (#277) |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |

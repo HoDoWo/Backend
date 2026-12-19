@@ -36,7 +36,9 @@ in the phone's notification bar (app-kotlin `docs/notifications.md`).
   worth moving to cheap hours, or "washing machine and dishwasher" when there are none.
 - **Sponsored**: first a product of the same category and brand as one of the user's appliances (or
   with its model number in the title), then one that matches a recent search, else the product of the
-  day. `reason` is `appliance`, `search` or `generic` and the text says why.
+  day. `reason` is `appliance`, `search` or `generic` and the text says why. The candidate products
+  come from active sponsored campaigns (inside their dates and with daily budget left); seeded
+  products without a campaign keep their static `sponsored` flag ([docs/campaigns.md](campaigns.md)).
 
 Each source is read on its own: if one fails (Firestore, REE, the catalogue), the others are still
 returned. Tests: `tests/test_notifications.py`, `tests/test_smart_notifications.py`.

@@ -459,6 +459,22 @@ def search_marketplace(
             item["_relevance"] = 1 if needle and needle in _title_key(str(item.get("title") or item.get("name"))) else 0
             item["_partner_weight"] = int(item.get("partner_tier", 0)) if source_type == "new" else 0
             items.append(item)
+    new_ids = [item["id"] for item in items if item["type"] == "new"]
+    if new_ids:
+        import campaigns
+
+        sponsors = campaigns.sponsorship_for(new_ids)
+        for item in items:
+            if item["type"] != "new":
+                continue
+            product_id = item["id"]
+            if product_id in sponsors:
+                campaign_id = sponsors[product_id]
+                item["sponsored"] = campaign_id is not None
+                item["campaign"] = campaign_id
+            else:
+                item["sponsored"] = bool(item.get("sponsored", False))
+                item["campaign"] = None
     total_count = len(items)
     brand_count = len(
         {

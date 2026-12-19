@@ -120,6 +120,11 @@ Registrations that GLEIF cannot match (for example companies without an LEI, or 
 | `GET` | `/api/marketplace/products/{product_id}` | Bearer JWT | One partner product |
 | `POST` | `/api/marketplace/products` | Partner or admin | Creates a product of the caller's partner |
 | `PATCH` | `/api/marketplace/products/{product_id}` | Partner or admin | Changes a product of the caller's partner |
+| `GET` | `/api/partner/campaigns?partner=&status=` | Partner or admin | Lists the partner's sponsored campaigns (admins see all or filter by partner) ([docs/campaigns.md](docs/campaigns.md)) |
+| `GET` | `/api/partner/campaigns/{campaign_id}` | Partner or admin | One campaign with today's budget use |
+| `POST` | `/api/partner/campaigns` | Partner or admin | Creates a campaign with dates, products and daily budget |
+| `PATCH` | `/api/partner/campaigns/{campaign_id}` | Partner or admin | Edits a campaign, including activating, pausing or ending it |
+| `POST` | `/api/partner/campaigns/{campaign_id}/pause` | Partner or admin | Pauses an active campaign immediately |
 | `GET` | `/api/marketplace/shipping/options` | Bearer JWT | Parcel sizes and test carriers with prices ([docs/shipping.md](docs/shipping.md)) |
 | `GET` | `/api/marketplace/shipping/points?carrier=&zip=` | Bearer JWT | Four fictional pickup points near a postcode |
 | `GET` | `/api/marketplace/sales` | Bearer JWT | The seller's paid sales with the shipment (recipient name only) |
@@ -196,6 +201,33 @@ they write through this API, and the dashboard will use the same endpoints.
   filtering on itself (`?partner=<its id>`) also sees its products out of
   stock, to restock them. Products have the same ids as the feed import
   (`{partner_id}_{sku}`), so a feed and the API update the same document.
+
+### Sponsored campaigns
+
+A partner runs paid placement through `campaigns` documents instead of asking
+an admin to flip a product's static `sponsored` flag. The full contract is in
+[docs/campaigns.md](docs/campaigns.md); the short version:
+
+- **Partner endpoints**: `GET/POST /api/partner/campaigns`,
+  `GET/PATCH /api/partner/campaigns/{id}` and
+  `POST /api/partner/campaigns/{id}/pause`. A campaign belongs to one partner
+  and may list only that partner's product ids. A partner gets `403` on
+  another partner's campaign; an admin must send `partner_id` when creating.
+- **Roles and status**: the existing `role: "partner"` writes; the #94 claims
+  `partner_admin` and `partner_editor` also write, `partner_viewer` is
+  read-only. A partner whose `partners` document is `pending` or `suspended`
+  can still read its campaigns but every write is refused.
+- **Fields**: `name`, `products`, `start_date`, `end_date` (inclusive UTC ISO
+  dates), `daily_budget_cents`, `cost_per_click_cents` (default 50) and
+  `status` (`draft`, `active`, `paused`, `ended`). Responses add `active`,
+  `clicks_today`, `spent_today_cents` and `budget_remaining_cents`.
+- **Ranking and notifications**: a product is sponsored when it belongs to an
+  active campaign whose dates include today and whose daily budget is not
+  spent (clicks of the day from #97 multiplied by `cost_per_click_cents`).
+  Results carry the active `campaign` id. A product with no campaign keeps the
+  static `sponsored` flag, so seeded data continues to work; a product covered
+  by a campaign follows that campaign, so pausing or ending it stops the boost
+  at once. The sponsored phone notification uses the same active list.
 
 ### Marketplace cart
 

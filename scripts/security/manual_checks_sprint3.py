@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import secrets
 import sys
 
 import requests
@@ -22,6 +23,8 @@ import requests
 # Always this file, never a path given on the command line.
 TOKENS = pathlib.Path(__file__).resolve().parent / "out" / "tokens.json"
 DEMO_SELLER = "marcus.vance@bsh-distribution.de"
+# The password that was written in sellers.py until #277: the check proves it no longer works.
+LEAKED_DEMO_PASSWORD = "Password123!"  # NOSONAR - a known leaked value, tested to be refused
 
 
 def main(base: str) -> int:
@@ -79,10 +82,10 @@ def main(base: str) -> int:
 
     # Seller Central: sessions, companies and roles.
     check("Demo administrator with the password that was in the code",
-          requests.post(url("/api/sellers/login"), json={"email": DEMO_SELLER, "password": "Password123!"}), {401})
+          requests.post(url("/api/sellers/login"), json={"email": DEMO_SELLER, "password": LEAKED_DEMO_PASSWORD}), {401})
     codes = [requests.post(url("/api/sellers/login"),
-                           json={"email": "admin@zap-a.example", "password": f"wrong-{i}"}).status_code
-             for i in range(11)]
+                           json={"email": "admin@zap-a.example", "password": secrets.token_urlsafe(12)}).status_code
+             for _ in range(11)]
     rows.append(("11 wrong seller passwords in a row", ", ".join(map(str, codes[-2:])), codes[-1] == 429))
     check("App user token on Seller Central", requests.get(url("/api/sellers/products"), headers=h("user-a")), {401})
     check("Seller session on the app cart", requests.get(url("/api/marketplace/cart"), headers=h("seller-a-admin")),

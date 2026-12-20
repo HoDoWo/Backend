@@ -144,13 +144,7 @@ def _persist_generated_manual(
         logger.error("Generated manual could not be saved to Firebase: %s", exc)
         return formatted
 
-    # The signed URL points at the user's original photo. Use it only to replace
-    # the inline copy of that photo (or no picture at all): a generated guide
-    # image (Kie overlay, https URL) must stay, or the chat would show the plain
-    # photo while the Home cards show the annotated guide.
-    current_image = str(formatted.get("image") or "")
-    keeps_generated_image = current_image.startswith(("http://", "https://"))
-    if image_bytes and not keeps_generated_image:
+    if image_bytes:
         try:
             blob = firebase_store.manual_image_blob(uid, manual_id)
             formatted["image"] = blob.generate_signed_url(

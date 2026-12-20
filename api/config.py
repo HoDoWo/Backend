@@ -52,6 +52,9 @@ DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 # alias keeps working when Google retires a version; Flash-Lite has the largest
 # free daily quota.
 DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+# Fallback for the direct AI calls (manual, panel...): Flash places the step pins
+# on the photo much better than Flash-Lite, which often returns no pins.
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-flash-latest"
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 _VALID_ENVIRONMENTS = {"dev", "prod"}
@@ -191,10 +194,10 @@ def _openrouter_chat() -> langchain_openai.ChatOpenAI:
     )
 
 
-def _gemini_chat(api_key: str) -> langchain_openai.ChatOpenAI:
+def _gemini_chat(api_key: str, model: str | None = None) -> langchain_openai.ChatOpenAI:
     """Gemini through its OpenAI-compatible endpoint."""
     return langchain_openai.ChatOpenAI(
-        model=get_gemini_model(),
+        model=model or get_gemini_model(),
         api_key=api_key,
         base_url=GEMINI_OPENAI_BASE_URL,
         temperature=0,
@@ -215,9 +218,15 @@ def get_openrouter_llm():
     fallbacks: list[langchain_openai.ChatOpenAI] = []
     api_key = get_optional_env("GEMINI_API_KEY")
     if api_key:
-        fallbacks.append(_gemini_chat(api_key))
+        fallbacks.append(_gemini_chat(api_key, get_gemini_fallback_model()))
     fallbacks.append(_openrouter_chat())
     return _openrouter_chat().with_fallbacks(fallbacks)
+
+
+def get_gemini_fallback_model() -> str:
+    """The Gemini model used when OpenRouter fails on a direct AI call."""
+    model = get_optional_env("GEMINI_FALLBACK_MODEL", DEFAULT_GEMINI_FALLBACK_MODEL)
+    return model or DEFAULT_GEMINI_FALLBACK_MODEL
 
 
 def get_gemini_model() -> str:

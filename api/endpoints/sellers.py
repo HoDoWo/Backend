@@ -29,6 +29,8 @@ from fastapi import responses
 from fastapi.responses import HTMLResponse
 import carrier_gateway
 import logging_config
+import auth
+import reviews_service
 import seller_auth
 import seller_telemetry
 import shipping
@@ -102,6 +104,16 @@ INITIAL_COMPANIES: list[dict[str, Any]] = [
 
 _registered_companies: dict[str, dict[str, Any]] = {c["id"]: dict(c) for c in INITIAL_COMPANIES}
 
+def _demo_seller_password_hash() -> str | None:
+    """The demo administrator can sign in only with a password set in the environment (#277).
+
+    The password used to be written in this file, so anyone reading the code could
+    sign in to Seller Central as the demo company's administrator.
+    """
+    password = os.getenv("HODOWO_DEMO_SELLER_PASSWORD", "")
+    return seller_auth.hash_password(password) if len(password) >= 12 else None
+
+
 _registered_sellers: dict[str, dict[str, Any]] = {
     "marcus.vance@bsh-distribution.de": {
         "id": "4920",
@@ -110,7 +122,7 @@ _registered_sellers: dict[str, dict[str, Any]] = {
         "email": "marcus.vance@bsh-distribution.de",
         "phone": "+49 89 4590 2810",
         "role": "Admin • Parts Specialist",
-        "password_hash": seller_auth.hash_password("Password123!"),
+        "password_hash": _demo_seller_password_hash(),
         "status": "active",
         "is_admin": True,
         "email_verified_at": "seed",
@@ -491,6 +503,32 @@ def _rate_limit_registration(ip: str, email: str) -> None:
             )
         bucket.append(now)
         _registration_attempts[key] = bucket
+
+
+_login_failures: dict[str, list[float]] = {}
+_LOGIN_WINDOW_SECONDS = 15 * 60
+_LOGIN_MAX_FAILURES = 10
+
+
+def _check_login_allowed(email: str) -> None:
+    """Refuse a sign-in after too many wrong passwords for this email (#277).
+
+    Counted per account, not per address: every sign-in from the web portal comes
+    from its server, so a limit per address would lock out all sellers at once.
+    """
+    now = time.time()
+    recent = [stamp for stamp in _login_failures.get(email, []) if now - stamp < _LOGIN_WINDOW_SECONDS]
+    _login_failures[email] = recent
+    if len(recent) >= _LOGIN_MAX_FAILURES:
+        raise fastapi.HTTPException(
+            status_code=429,
+            detail="Too many sign-in attempts. Please try again in a few minutes.",
+            headers={"Retry-After": str(_LOGIN_WINDOW_SECONDS)},
+        )
+
+
+def _record_login_failure(email: str) -> None:
+    _login_failures.setdefault(email, []).append(time.time())
 
 
 def _activate_sellers_for_company(
@@ -3487,11 +3525,13 @@ async def update_company_team_member(
 async def login_seller(req: SellerLoginRequest) -> dict[str, Any]:
     """Authenticate an active seller and return a signed session token."""
     email_clean = seller_auth.normalize_email(req.email)
+    _check_login_allowed(email_clean)
     seller = _find_seller_by_email(email_clean)
     stored = None
     if seller:
         stored = seller.get("password_hash") or seller.get("password")
     if not seller or not seller_auth.verify_password(req.password, stored):
+        _record_login_failure(email_clean)
         raise fastapi.HTTPException(
             status_code=401, detail="Invalid business email or password."
         )
@@ -4127,8 +4167,11 @@ async def update_company_tier(
     request: fastapi.Request,
     tier: int = fastapi.Query(..., ge=1, le=3),
 ) -> dict[str, Any]:
-    """Update a company's partner tier (1, 2, or 3)."""
-    session_company = _require_company(request, company_id)
+    """Update a company's partner tier (1, 2, or 3). Company administrators only (#277)."""
+    seller = _require_admin(request)
+    session_company = str(seller.get("company_id") or "")
+    if company_id.strip() != session_company:
+        raise fastapi.HTTPException(status_code=403, detail="You do not have access to that company.")
     company = _get_company(session_company)
     if not company:
         raise fastapi.HTTPException(status_code=404, detail="Company not found.")
@@ -4138,14 +4181,35 @@ async def update_company_tier(
     return {"success": True, "company": _company_public(company)}
 
 
+def _telemetry_user_id(request: fastapi.Request, company_id: str) -> str:
+    """Who may send a telemetry event (#277): a seller of that company or a signed-in app user.
+
+    The event's user id comes from the token, not from the body, so nobody can
+    add events, or revenue, to another company's analytics without signing in.
+    """
+    try:
+        claims = seller_auth.decode_seller_token(request.headers.get("authorization"))
+    except fastapi.HTTPException:
+        claims = None
+    if claims is not None:
+        _require_company(request, company_id)
+        return f"seller:{claims.get('sub')}"
+    try:
+        user = auth.authenticate_request(request.headers.get("authorization"))
+    except auth.AuthError as exc:
+        raise fastapi.HTTPException(status_code=401, detail="sign in to send telemetry") from exc
+    return str(user.get("uid") or user.get("sub") or "")
+
+
 @sellers_router.post("/telemetry", status_code=201)
-async def record_seller_telemetry(req: SellerTelemetryEventRequest) -> dict[str, Any]:
+async def record_seller_telemetry(req: SellerTelemetryEventRequest, request: fastapi.Request) -> dict[str, Any]:
     """Accept an explicit telemetry event from a marketplace client or a storefront."""
+    user_id = _telemetry_user_id(request, req.company_id)
     event = seller_telemetry.record_event(
         company_id=req.company_id,
         event_type=req.event_type,
         session_id=req.session_id,
-        user_id=req.user_id or "",
+        user_id=user_id,
         product_id=req.product_id or "",
         sku=req.sku or "",
         title=req.title or "",
@@ -4173,8 +4237,19 @@ async def list_seller_reviews(
 
 
 @sellers_router.post("/reviews", status_code=201)
-async def create_seller_review(req: SellerReviewCreateRequest) -> dict[str, Any]:
-    """Record a verified buyer review for a seller product and persist to Firestore."""
+async def create_seller_review(req: SellerReviewCreateRequest, request: fastapi.Request) -> dict[str, Any]:
+    """Record a verified buyer review for a seller product and persist to Firestore.
+
+    Only a signed-in app user who bought the product may write it (#277): before,
+    anyone could post reviews without signing in and change a store's rating.
+    """
+    try:
+        user = auth.authenticate_request(request.headers.get("authorization"))
+    except auth.AuthError as exc:
+        raise fastapi.HTTPException(status_code=401, detail="sign in to review a product") from exc
+    uid = str(user.get("uid") or user.get("sub") or "")
+    if not reviews_service.bought(uid, req.product_type, req.product_id):
+        raise fastapi.HTTPException(status_code=403, detail="only buyers of this product can review it")
     products = _load_company_products(req.company_id)
     review_id = f"rev-{uuid.uuid4().hex[:8]}"
     review = {

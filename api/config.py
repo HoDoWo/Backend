@@ -52,6 +52,9 @@ DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 # alias keeps working when Google retires a version; Flash-Lite has the largest
 # free daily quota.
 DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+# Fallback for the direct AI calls (manual, panel...): Flash places the step pins
+# on the photo much better than Flash-Lite, which often returns no pins.
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-flash-latest"
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 _VALID_ENVIRONMENTS = {"dev", "prod"}
@@ -178,7 +181,8 @@ def get_openrouter_model() -> str:
     model = get_optional_env("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL)
     return model or DEFAULT_OPENROUTER_MODEL
 
-def get_openrouter_llm() -> langchain_openai.ChatOpenAI:
+def _openrouter_chat() -> langchain_openai.ChatOpenAI:
+    """One plain OpenRouter client, without fallbacks."""
     return langchain_openai.ChatOpenAI(
         model=get_openrouter_model(),
         api_key=get_openrouter_api_key(),
@@ -188,6 +192,52 @@ def get_openrouter_llm() -> langchain_openai.ChatOpenAI:
         timeout=60,
         max_retries=1,
     )
+
+
+# A fallback that hangs must leave time for the next one (Vercel stops at 300 s).
+GEMINI_FALLBACK_TIMEOUT_SECONDS = 30
+
+
+def _gemini_chat(
+    api_key: str, model: str | None = None, timeout: int = 60
+) -> langchain_openai.ChatOpenAI:
+    """Gemini through its OpenAI-compatible endpoint."""
+    return langchain_openai.ChatOpenAI(
+        model=model or get_gemini_model(),
+        api_key=api_key,
+        base_url=GEMINI_OPENAI_BASE_URL,
+        temperature=0,
+        timeout=timeout,
+        # A 429 means the daily quota is gone: move on at once.
+        max_retries=0,
+    )
+
+
+def get_openrouter_llm():
+    """The model for every AI feature that calls a model directly.
+
+    The free OpenRouter router often answers 503 (no free instance) or 429
+    (rate limit), so with ``GEMINI_API_KEY`` set the call falls back to Gemini
+    Flash (better step pins), then Gemini Flash-Lite (Flash is often
+    overloaded: 503 or no answer), then asks OpenRouter once more (it usually
+    routes to another free model). Attributes such as ``model_name`` still
+    read the OpenRouter client.
+    """
+    fallbacks: list[langchain_openai.ChatOpenAI] = []
+    api_key = get_optional_env("GEMINI_API_KEY")
+    if api_key:
+        flash = get_gemini_fallback_model()
+        fallbacks.append(_gemini_chat(api_key, flash, timeout=GEMINI_FALLBACK_TIMEOUT_SECONDS))
+        if get_gemini_model() != flash:
+            fallbacks.append(_gemini_chat(api_key, get_gemini_model(), timeout=GEMINI_FALLBACK_TIMEOUT_SECONDS))
+    fallbacks.append(_openrouter_chat())
+    return _openrouter_chat().with_fallbacks(fallbacks)
+
+
+def get_gemini_fallback_model() -> str:
+    """The Gemini model used when OpenRouter fails on a direct AI call."""
+    model = get_optional_env("GEMINI_FALLBACK_MODEL", DEFAULT_GEMINI_FALLBACK_MODEL)
+    return model or DEFAULT_GEMINI_FALLBACK_MODEL
 
 
 def get_gemini_model() -> str:
@@ -201,24 +251,15 @@ def get_ar_vision_llm():
 
     With ``GEMINI_API_KEY`` set they go straight to Gemini, and fall back to
     OpenRouter when Gemini fails (quota used up, outage). Without it they use
-    OpenRouter like the rest of the app. The chat agent uses the same key only
-    as a fallback (see ``langchain_setup._chat_fallback_models``).
+    OpenRouter like the rest of the app. Everywhere else the same key is only
+    a fallback (see :func:`get_openrouter_llm`).
     """
     openrouter = get_openrouter_llm()
     api_key = get_optional_env("GEMINI_API_KEY")
     if not api_key:
         return openrouter
-    gemini = langchain_openai.ChatOpenAI(
-        model=get_gemini_model(),
-        api_key=api_key,
-        base_url=GEMINI_OPENAI_BASE_URL,
-        temperature=0,
-        timeout=60,
-        # A 429 means the daily quota is gone: go to OpenRouter at once.
-        max_retries=0,
-    )
-    return gemini.with_fallbacks([openrouter])
-    
+    return _gemini_chat(api_key).with_fallbacks([_openrouter_chat()])
+
 
 DEFAULT_STRIPE_CURRENCY = "eur"
 

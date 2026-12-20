@@ -1,0 +1,60 @@
+"""Every direct model call falls back when the free OpenRouter router fails (503/429)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import openai
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+import config
+
+
+def _service_unavailable() -> openai.APIStatusError:
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    response = httpx.Response(503, request=request, json={"error": {"message": "Provider returned error"}})
+    return openai.InternalServerError("Error code: 503 - Provider returned error", response=response, body=None)
+
+
+class _FailingModel(GenericFakeChatModel):
+    def _generate(self, *args: Any, **kwargs: Any):  # type: ignore[override]
+        raise _service_unavailable()
+
+
+def _answer(text: str) -> GenericFakeChatModel:
+    return GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
+
+
+def test_a_503_from_openrouter_is_answered_by_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(config, "_openrouter_chat", lambda: _FailingModel(messages=iter([])))
+    monkeypatch.setattr(config, "_gemini_chat", lambda key: _answer("from gemini"))
+
+    assert config.get_openrouter_llm().invoke("E18 on my washer").content == "from gemini"
+
+
+def test_without_a_gemini_key_openrouter_is_tried_once_more(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    calls: list[str] = []
+
+    class _BusyOnce(GenericFakeChatModel):
+        def _generate(self, *args: Any, **kwargs: Any):  # type: ignore[override]
+            calls.append("call")
+            if len(calls) == 1:
+                raise _service_unavailable()
+            return super()._generate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        config, "_openrouter_chat", lambda: _BusyOnce(messages=iter([AIMessage(content="second try")]))
+    )
+
+    assert config.get_openrouter_llm().invoke("hello").content == "second try"
+    assert len(calls) == 2
+
+
+def test_the_manual_tool_uses_the_model_with_fallbacks():
+    import manual_retrieve
+
+    assert manual_retrieve._get_openrouter_llm is config.get_openrouter_llm

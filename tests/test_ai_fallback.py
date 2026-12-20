@@ -30,7 +30,7 @@ def _answer(text: str) -> GenericFakeChatModel:
 def test_a_503_from_openrouter_is_answered_by_gemini(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setattr(config, "_openrouter_chat", lambda: _FailingModel(messages=iter([])))
-    monkeypatch.setattr(config, "_gemini_chat", lambda key, model=None: _answer("from gemini"))
+    monkeypatch.setattr(config, "_gemini_chat", lambda key, model=None, timeout=60: _answer("from gemini"))
 
     assert config.get_openrouter_llm().invoke("E18 on my washer").content == "from gemini"
 
@@ -77,3 +77,33 @@ def test_the_gemini_fallback_model_can_be_changed(monkeypatch):
     monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash")
 
     assert config.get_openrouter_llm().fallbacks[0].model_name == "gemini-2.5-flash"
+
+
+def test_an_overloaded_gemini_flash_falls_back_to_flash_lite(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.delenv("GEMINI_FALLBACK_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setattr(config, "_openrouter_chat", lambda: _FailingModel(messages=iter([])))
+
+    def gemini(key: str, model: str | None = None, timeout: int = 60):
+        if model == config.DEFAULT_GEMINI_FALLBACK_MODEL:
+            return _FailingModel(messages=iter([]))
+        return _answer(f"from {model}")
+
+    monkeypatch.setattr(config, "_gemini_chat", gemini)
+
+    answer = config.get_openrouter_llm().invoke("hello").content
+
+    assert answer == f"from {config.DEFAULT_GEMINI_MODEL}"
+
+
+def test_the_gemini_fallbacks_have_a_short_timeout(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+
+    flash, lite, openrouter = config.get_openrouter_llm().fallbacks
+
+    assert flash.request_timeout == config.GEMINI_FALLBACK_TIMEOUT_SECONDS
+    assert lite.request_timeout == config.GEMINI_FALLBACK_TIMEOUT_SECONDS
+    assert lite.model_name == config.get_gemini_model()
+    assert "openrouter.ai" in str(openrouter.openai_api_base)

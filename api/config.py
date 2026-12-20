@@ -194,14 +194,20 @@ def _openrouter_chat() -> langchain_openai.ChatOpenAI:
     )
 
 
-def _gemini_chat(api_key: str, model: str | None = None) -> langchain_openai.ChatOpenAI:
+# A fallback that hangs must leave time for the next one (Vercel stops at 300 s).
+GEMINI_FALLBACK_TIMEOUT_SECONDS = 30
+
+
+def _gemini_chat(
+    api_key: str, model: str | None = None, timeout: int = 60
+) -> langchain_openai.ChatOpenAI:
     """Gemini through its OpenAI-compatible endpoint."""
     return langchain_openai.ChatOpenAI(
         model=model or get_gemini_model(),
         api_key=api_key,
         base_url=GEMINI_OPENAI_BASE_URL,
         temperature=0,
-        timeout=60,
+        timeout=timeout,
         # A 429 means the daily quota is gone: move on at once.
         max_retries=0,
     )
@@ -211,14 +217,19 @@ def get_openrouter_llm():
     """The model for every AI feature that calls a model directly.
 
     The free OpenRouter router often answers 503 (no free instance) or 429
-    (rate limit), so the call falls back to Gemini when ``GEMINI_API_KEY`` is
-    set, then asks OpenRouter once more (it usually routes to another free
-    model). Attributes such as ``model_name`` still read the OpenRouter client.
+    (rate limit), so with ``GEMINI_API_KEY`` set the call falls back to Gemini
+    Flash (better step pins), then Gemini Flash-Lite (Flash is often
+    overloaded: 503 or no answer), then asks OpenRouter once more (it usually
+    routes to another free model). Attributes such as ``model_name`` still
+    read the OpenRouter client.
     """
     fallbacks: list[langchain_openai.ChatOpenAI] = []
     api_key = get_optional_env("GEMINI_API_KEY")
     if api_key:
-        fallbacks.append(_gemini_chat(api_key, get_gemini_fallback_model()))
+        flash = get_gemini_fallback_model()
+        fallbacks.append(_gemini_chat(api_key, flash, timeout=GEMINI_FALLBACK_TIMEOUT_SECONDS))
+        if get_gemini_model() != flash:
+            fallbacks.append(_gemini_chat(api_key, get_gemini_model(), timeout=GEMINI_FALLBACK_TIMEOUT_SECONDS))
     fallbacks.append(_openrouter_chat())
     return _openrouter_chat().with_fallbacks(fallbacks)
 

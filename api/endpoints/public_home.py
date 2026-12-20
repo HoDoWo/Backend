@@ -16,7 +16,7 @@ public_home_router = APIRouter(tags=["public"])
 
 @public_home_router.get("/api/public/home")
 async def public_home() -> dict[str, Any]:
-    """Return a small selection of in-stock marketplace items without user data."""
+    """Return a small selection of in-stock marketplace items and real user/catalogue counts."""
     try:
         result = firebase_store.search_marketplace(
             query="",
@@ -34,6 +34,37 @@ async def public_home() -> dict[str, Any]:
         raise HTTPException(
             status_code=503, detail="marketplace persistence is unavailable"
         ) from exc
+
+    # Retrieve actual user count dynamically from Firestore or registered sellers
+    user_count = 1
+    db = None
+    try:
+        if config.get_optional_env("FIREBASE_PROJECT_ID", "").strip() or config.get_optional_env("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip():
+            db = firebase_store.get_firestore_client()
+    except Exception:
+        db = None
+
+    if db is not None:
+        try:
+            users_ref = list(db.collection("users").stream())
+            partners_ref = list(db.collection("partners").stream())
+            sellers_ref = list(db.collection("sellers").stream())
+            db_count = len(users_ref) + len(partners_ref) + len(sellers_ref)
+            if db_count > 0:
+                user_count = db_count
+        except Exception:
+            pass
+
+    try:
+        import sellers
+        if hasattr(sellers, "_registered_sellers"):
+            local_count = len(sellers._registered_sellers)
+            if local_count > user_count:
+                user_count = local_count
+    except Exception:
+        pass
+
+    total_users = max(user_count, 1)
 
     public_fields = (
         "id",
@@ -54,6 +85,7 @@ async def public_home() -> dict[str, Any]:
         "counts": {
             "listings": result["total_count"],
             "brands": result["brand_count"],
+            "users": total_users,
         },
         "currency": config.get_optional_env(
             "STRIPE_CURRENCY", config.DEFAULT_STRIPE_CURRENCY

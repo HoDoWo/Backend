@@ -459,6 +459,22 @@ def search_marketplace(
             item["_relevance"] = 1 if needle and needle in _title_key(str(item.get("title") or item.get("name"))) else 0
             item["_partner_weight"] = int(item.get("partner_tier", 0)) if source_type == "new" else 0
             items.append(item)
+    new_ids = [item["id"] for item in items if item["type"] == "new"]
+    if new_ids:
+        import campaigns
+
+        sponsors = campaigns.sponsorship_for(new_ids)
+        for item in items:
+            if item["type"] != "new":
+                continue
+            product_id = item["id"]
+            if product_id in sponsors:
+                campaign_id = sponsors[product_id]
+                item["sponsored"] = campaign_id is not None
+                item["campaign"] = campaign_id
+            else:
+                item["sponsored"] = bool(item.get("sponsored", False))
+                item["campaign"] = None
     total_count = len(items)
     brand_count = len(
         {
@@ -537,6 +553,14 @@ USER_MANUALS_TO_READ = 100
 def _created(manual: dict[str, Any]) -> datetime:
     value = manual.get("created_at")
     return value if isinstance(value, datetime) else datetime.min.replace(tzinfo=timezone.utc)
+
+
+def list_user_appliances(user_uid: str, limit: int = 20) -> list[dict[str, Any]]:
+    """The appliances a user registered in the Profile (users/{uid}/appliances), for targeted notifications."""
+    if not user_uid:
+        raise ValueError("authenticated user uid is required")
+    collection = get_firestore_client().collection("users").document(user_uid).collection("appliances")
+    return [{**(snapshot.to_dict() or {}), "id": snapshot.id} for snapshot in collection.limit(limit).stream()]
 
 
 def list_user_manuals(

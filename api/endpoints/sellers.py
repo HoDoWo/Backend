@@ -1072,6 +1072,13 @@ class SellerReviewCreateRequest(BaseModel):
     text: str = Field(default="", max_length=1000)
 
 
+class TeamMemberUpdateRequest(BaseModel):
+    role: Optional[str] = Field(None, max_length=100)
+    is_admin: Optional[bool] = None
+    permissions: Optional[dict[str, bool]] = None
+    permission_group: Optional[str] = Field(None, max_length=150)
+
+
 class SellerRegisterRequest(BaseModel):
     company_id: Optional[str] = Field(None, description="ID of existing company if selected from autocomplete")
     company_name: str = Field(..., min_length=2, max_length=200)
@@ -3476,6 +3483,42 @@ async def reject_pending_seller(
     target["rejected_at"] = _now_iso()
     _save_seller(target)
     return {"success": True, "seller": _seller_public(target)}
+
+
+@sellers_router.get("/team")
+async def list_company_team(request: fastapi.Request) -> dict[str, Any]:
+    """List all active team members and pending access requests for the seller's company."""
+    admin = _require_admin(request)
+    company_id = str(admin.get("company_id") or "")
+    sellers = [s for s in _all_sellers() if str(s.get("company_id")) == company_id]
+    active = [_seller_public(s) for s in sellers if str(s.get("status") or "active") == "active"]
+    pending = [_seller_public(s) for s in sellers if str(s.get("status") or "") in {"pending_admin_approval", "pending_review"}]
+    return {"team": active, "pending": pending, "company_id": company_id}
+
+
+@sellers_router.patch("/team/{seller_id}")
+async def update_company_team_member(
+    seller_id: str,
+    req: TeamMemberUpdateRequest,
+    request: fastapi.Request,
+) -> dict[str, Any]:
+    """Update a team member's role, admin access, or permissions scope."""
+    admin = _require_admin(request)
+    target = _find_seller_by_id(seller_id)
+    if not target or str(target.get("company_id")) != str(admin.get("company_id")):
+        raise fastapi.HTTPException(status_code=404, detail="Team member not found.")
+
+    if req.role is not None and req.role.strip():
+        target["role"] = req.role.strip()
+    if req.is_admin is not None:
+        target["is_admin"] = req.is_admin
+    if req.permissions is not None:
+        target["permissions"] = req.permissions
+    if req.permission_group is not None and req.permission_group.strip():
+        target["permission_group"] = req.permission_group.strip()
+
+    _save_seller(target)
+    return {"success": True, "member": _seller_public(target)}
 
 
 @sellers_router.post("/login")

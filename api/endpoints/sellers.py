@@ -115,7 +115,20 @@ _registered_sellers: dict[str, dict[str, Any]] = {
         "is_admin": True,
         "email_verified_at": "seed",
         "verification_method": "seed",
-    }
+    },
+    "elena.rostova@apexappliancespares.com": {
+        "id": "4921",
+        "company_id": "apex-appliance-spares",
+        "full_name": "Elena Rostova",
+        "email": "elena.rostova@apexappliancespares.com",
+        "phone": "+1 312 555 0199",
+        "role": "Admin • Depot Specialist",
+        "password_hash": seller_auth.hash_password("Password123!"),
+        "status": "active",
+        "is_admin": True,
+        "email_verified_at": "seed",
+        "verification_method": "seed",
+    },
 }
 
 # In-memory fallbacks used when Firestore is not configured (local dev/tests).

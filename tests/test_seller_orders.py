@@ -289,3 +289,67 @@ def test_partner_order_shows_the_carrier_timeline_and_label():
         headers=_AUTH,
     )
     assert no_label.status_code == 409
+
+
+def test_list_carriers_exposes_shipstation_and_delivery_companies():
+    response = client.get(
+        "/api/sellers/carriers", params={"company_id": COMPANY}, headers=_AUTH
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] in {"mock", "sandbox", "live"}
+    assert "shipstation_configured" in body
+    keys = {item["key"] for item in body["carriers"]}
+    assert {"gls", "ups", "dhl", "seur", "correos", "shipstation"}.issubset(keys)
+
+
+def test_patch_order_switches_fulfillment_channel_and_recognizes_ups():
+    seed_orders()
+
+    response = client.patch(
+        "/api/sellers/orders/o-pending",
+        params={"company_id": COMPANY},
+        json={
+            "fulfillment_channel": "self_ship",
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456784",
+            "status": "Shipped",
+        },
+        headers=_AUTH,
+    )
+    assert response.status_code == 200, response.text
+    order = response.json()["order"]
+    assert order["fulfillment_channel"] == "self_ship"
+    assert order["fulfillment_label"] == "Self-Ship"
+    assert order["carrier"] == "UPS"
+    assert order["carrier_key"] == "ups"
+    assert "ups.com" in order["tracking_url"]
+
+
+def test_book_label_creates_managed_or_self_ship_shipment(monkeypatch):
+    seed_orders()
+    monkeypatch.setenv("CARRIER_MODE", "mock")
+
+    managed = client.post(
+        "/api/sellers/orders/o-pending/book-label",
+        params={"company_id": COMPANY},
+        json={"service": "standard"},
+        headers=_AUTH,
+    )
+    assert managed.status_code == 200, managed.text
+    order = managed.json()["order"]
+    assert order["fulfillment_channel"] == "hodowo_direct"
+    assert order["tracking_number"].startswith("SS")
+    assert order["has_label"] is True
+
+    self_ship = client.post(
+        "/api/sellers/orders/o-shipped/book-label",
+        params={"company_id": COMPANY},
+        json={"carrier": "GLS"},
+        headers=_AUTH,
+    )
+    assert self_ship.status_code == 200, self_ship.text
+    gls_order = self_ship.json()["order"]
+    assert gls_order["fulfillment_channel"] == "self_ship"
+    assert gls_order["carrier_key"] == "gls"
+    assert gls_order["has_label"] is True

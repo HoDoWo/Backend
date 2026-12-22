@@ -1248,6 +1248,7 @@ class SellerTelemetryEventRequest(BaseModel):
 
 class SellerOrderStatusRequest(BaseModel):
     status: Optional[str] = Field(default=None, max_length=40)
+    fulfillment_channel: Optional[Literal["hodowo_direct", "self_ship"]] = None
     carrier: Optional[str] = Field(default=None, max_length=60)
     tracking_number: Optional[str] = Field(default=None, max_length=120)
     label_url: Optional[str] = Field(default=None, max_length=1000)
@@ -1377,6 +1378,12 @@ def _carrier_key(raw: Any) -> str:
         return "correos"
     if "gls" in text:
         return "gls"
+    if "ups" in text:
+        return "ups"
+    if "usps" in text or "stamps" in text:
+        return "usps"
+    if "fedex" in text:
+        return "fedex"
     if "dhl" in text:
         return "dhl"
     if "seur" in text:
@@ -1639,8 +1646,15 @@ def _normalize_order(order: dict[str, Any], now: dt.datetime | None = None) -> d
         "tracking_url": _tracking_url(carrier_key, tracking_number),
         "tracking_events": tracking_events,
         "tracking_status": tracking_events[-1]["code"] if tracking_events else "",
-        "has_label": bool(shipment.get("carrier") in shipping.CARRIERS),
+        "has_label": bool(
+            shipment.get("carrier") in shipping.CARRIERS
+            or (isinstance(shipment.get("label"), dict) and shipment["label"].get("base64"))
+        ),
         "label_url": str(order.get("label_url") or shipment.get("label_url") or ""),
+        "shipment_provider": str(shipment.get("provider") or ""),
+        "shipment_mode": str(shipment.get("mode") or ("mock" if shipment else "")),
+        "fallback_reason": str(shipment.get("fallback_reason") or ""),
+        "can_book_label": status_key in ("pending", "shipped"),
         "weight_kg": _order_weight(order, shipment),
         "created_at": str(created_raw or ""),
         "created_at_iso": created.isoformat() if created else "",
@@ -3983,6 +3997,38 @@ async def batch_update_status(
     return {"success": True, "updated_count": updated}
 
 
+@sellers_router.get("/carriers")
+async def list_seller_carriers(
+    request: fastapi.Request, company_id: Optional[str] = None
+) -> dict[str, Any]:
+    """Return supported delivery companies, active mode, and ShipStation status."""
+    _require_company(request, company_id)
+    settings = carrier_gateway.config.get_carrier_settings()
+    ss_provider = carrier_gateway.provider_for("shipstation", settings)
+    shipstation_configured = bool(ss_provider and ss_provider.configured)
+    configured_by_family: dict[str, bool] = {}
+    for family in ("gls", "seur", "correos", "shipstation"):
+        provider = carrier_gateway.provider_for(family, settings)
+        configured_by_family[family] = bool(provider and provider.configured)
+
+    carriers = [
+        {
+            "key": key,
+            "name": label,
+            "tracking_supported": key in _CARRIER_TRACKING_URLS,
+            "api_configured": configured_by_family.get(key, False),
+            "via_shipstation": key in {"ups", "usps", "fedex", "dhl"},
+            "managed": key in {"shipstation", "howdowo_fleet"},
+        }
+        for key, label in _CARRIER_LABELS.items()
+    ]
+    return {
+        "mode": settings.mode,
+        "shipstation_configured": shipstation_configured,
+        "carriers": carriers,
+    }
+
+
 @sellers_router.get("/orders")
 async def list_seller_orders(
     request: fastapi.Request, company_id: Optional[str] = None
@@ -4071,6 +4117,103 @@ async def get_seller_order_label(
     )
 
 
+def _order_recipient_for_booking(order: dict[str, Any]) -> dict[str, Any]:
+    """Build a recipient dict for carrier/ShipStation label booking."""
+    shipment = order.get("shipment") if isinstance(order.get("shipment"), dict) else {}
+    existing = shipment.get("recipient")
+    if isinstance(existing, dict) and existing.get("name"):
+        return dict(existing)
+    destination = _destination_text(order.get("destination") or shipment.get("destination") or "")
+    parts = [part.strip() for part in destination.split(",") if part.strip()]
+    street = parts[0] if parts else ""
+    city = ""
+    zip_code = ""
+    country = "ES"
+    if len(parts) >= 2:
+        zip_match = re.search(r"\b([A-Za-z0-9]{4,10})\b", parts[1])
+        if zip_match:
+            zip_code = zip_match.group(1)
+            city = parts[1].replace(zip_code, "").strip(" ,-")
+        else:
+            city = parts[1]
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-1].isalpha():
+        country = parts[-1].upper()
+    return {
+        "name": str(order.get("customer") or "HoDoWo buyer").strip(),
+        "street": street,
+        "zip": zip_code,
+        "city": city,
+        "country": country,
+    }
+
+
+class BookOrderLabelRequest(BaseModel):
+    carrier: Optional[str] = Field(default=None, max_length=60)
+    service: Optional[Literal["standard", "express"]] = "standard"
+
+
+@sellers_router.post("/orders/{order_id}/book-label")
+async def book_seller_order_label(
+    order_id: str,
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
+    req: Optional[BookOrderLabelRequest] = None,
+) -> dict[str, Any]:
+    """Book (or retry) a shipping label using ShipStation or the chosen carrier."""
+    company_id = _require_company(request, company_id)
+    orders = _load_company_orders(company_id)
+    order = next((o for o in orders if o["id"] == order_id), None)
+    if not order:
+        raise fastapi.HTTPException(status_code=404, detail="Order not found.")
+
+    requested_carrier = (req.carrier.strip() if req and req.carrier else "")
+    service = req.service if req and req.service else "standard"
+    recipient = _order_recipient_for_booking(order)
+
+    if requested_carrier and _carrier_key(requested_carrier) not in ("", "shipstation", "howdowo_fleet"):
+        carrier_key = _carrier_key(requested_carrier)
+        carrier_id = f"{carrier_key}_home" if f"{carrier_key}_home" in shipping.CARRIERS else "shipstation"
+        if carrier_id == "shipstation":
+            shipment = shipping.new_partner_shipment(order_id, service, recipient)
+            shipment["carrier_name"] = _carrier_label(requested_carrier, carrier_key)
+        else:
+            shipment = shipping.new_shipment(
+                order_id,
+                f"{shipping.METHOD_PREFIX}{carrier_id}",
+                shipping.DEFAULT_SIZE,
+                recipient,
+                None,
+                None,
+            )
+    else:
+        existing_shipment = order.get("shipment") if isinstance(order.get("shipment"), dict) else None
+        shipment = (
+            dict(existing_shipment)
+            if existing_shipment and existing_shipment.get("carrier") == "shipstation"
+            else shipping.new_partner_shipment(order_id, service, recipient)
+        )
+
+    order["shipment"] = shipment
+    booked = carrier_gateway.book_for_order({"order_id": order_id, "shipment": shipment})
+    if booked is not None:
+        order["shipment"] = booked
+        order["carrier"] = booked.get("carrier_name") or _carrier_label(booked.get("carrier"))
+        order["tracking_number"] = booked.get("tracking_number") or ""
+        if booked.get("label_url"):
+            order["label_url"] = booked["label_url"]
+        if not order.get("paid_at"):
+            order["paid_at"] = int(time.time() * 1000)
+
+    if not requested_carrier or _carrier_key(requested_carrier) in ("", "shipstation", "howdowo_fleet"):
+        order["fulfillment_channel"] = "hodowo_direct"
+    else:
+        order["fulfillment_channel"] = "self_ship"
+
+    _company_orders[company_id] = orders
+    _save_order_doc(company_id, order)
+    return {"success": True, "order": _normalize_order(order)}
+
+
 @sellers_router.patch("/orders/{order_id}")
 async def update_seller_order(
     order_id: str,
@@ -4078,7 +4221,7 @@ async def update_seller_order(
     company_id: Optional[str] = None,
     req: Optional[SellerOrderStatusRequest] = None,
 ) -> dict[str, Any]:
-    """Update an order status, carrier and tracking data, and record telemetry."""
+    """Update an order status, fulfillment channel, carrier and tracking data, and record telemetry."""
     company_id = _require_company(request, company_id)
     orders = _load_company_orders(company_id)
     order = next((o for o in orders if o["id"] == order_id), None)
@@ -4092,6 +4235,9 @@ async def update_seller_order(
     elif req.status and req.status.strip():
         order["status"] = req.status.strip()
 
+    if req is not None and req.fulfillment_channel:
+        order["fulfillment_channel"] = req.fulfillment_channel
+
     for field in (
         "carrier",
         "tracking_number",
@@ -4103,6 +4249,14 @@ async def update_seller_order(
         if value is not None and str(value).strip():
             order[field] = str(value).strip()
 
+    shipment = order.get("shipment")
+    if isinstance(shipment, dict) and req is not None and req.carrier and req.carrier.strip():
+        # Keep shipment display carrier in sync when seller updates carrier manually,
+        # without clobbering a live ShipStation provider binding.
+        if shipment.get("mode") != "live":
+            carrier_key = _carrier_key(req.carrier)
+            shipment["carrier_name"] = _carrier_label(req.carrier, carrier_key)
+
     status_key = _order_status_key(order.get("status"))
     timestamp = dt.datetime.now().isoformat(timespec="seconds")
     if status_key == "shipped" and not order.get("shipped_at"):
@@ -4111,7 +4265,6 @@ async def update_seller_order(
         order["delivered_at"] = timestamp
     if status_key == "returned" and not order.get("returned_at"):
         order["returned_at"] = timestamp
-    shipment = order.get("shipment")
     if status_key == "shipped" and isinstance(shipment, dict) and not shipment.get("shipped_at"):
         # Starts the mock tracking timeline of a fallback (non-carrier) shipment.
         shipment["shipped_at"] = int(time.time() * 1000)

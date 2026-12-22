@@ -22,6 +22,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+import campaigns
 import catalogue_import
 import firebase_store
 import partner_store
@@ -80,6 +81,7 @@ def _public(product: dict[str, Any]) -> dict[str, Any]:
         "partner_name": product.get("partner_name"),
         "partner_tier": int(product.get("partner_tier") or 0),
         "sponsored": bool(product.get("sponsored", False)),
+        "campaign": product.get("campaign"),
         "title": product.get("title") or "",
         "brand": product.get("brand"),
         "model": product.get("model"),
@@ -111,6 +113,8 @@ def _writer_partner(user: dict[str, Any], requested: str | None) -> str:
     own = roles.partner_id_of(user)
     if own is None:
         raise ProductError(403, "only partners can manage products")
+    if not roles.can_write_partner(user):
+        raise ProductError(403, "partner viewers have read-only access")
     if requested and requested != own:
         raise ProductError(403, "a partner can only manage its own products")
     return own
@@ -120,6 +124,9 @@ def _active_partner(partner_id: str) -> dict[str, Any]:
     partner = get_store().get_partner(partner_id)
     if partner is None:
         raise ProductError(404, "partner not found")
+    status = str(partner.get("status") or "").strip().lower()
+    if status and status != "approved":
+        raise ProductError(403, f"partner is {status} and cannot change products")
     if not partner.get("active", True):
         raise ProductError(403, "this partner is not active")
     return partner
@@ -177,6 +184,7 @@ def list_products(user: dict[str, Any], q: str = "", brand: str | None = None, c
                 continue
         items.append(product)
 
+    campaigns.apply_sponsorship(items, store=store)
     items.sort(key=lambda p: (
         -int(bool(p.get("sponsored"))),
         -int(p.get("partner_tier") or 0),
@@ -197,6 +205,7 @@ def get_product(user: dict[str, Any], product_id_: str) -> dict[str, Any]:
     product = get_store().get_product(product_id_)
     if product is None:
         raise ProductError(404, "product not found")
+    campaigns.apply_sponsorship([product], store=get_store())
     return _public(product)
 
 
@@ -254,6 +263,8 @@ def update_product(user: dict[str, Any], uid: str, product_id_: str, changes: di
     if not _manages(user, product.get("partner_id")):
         # Same answer for a regular user and for another partner.
         raise ProductError(403, "a partner can only manage its own products")
+    if not roles.can_write_partner(user):
+        raise ProductError(403, "partner viewers have read-only access")
 
     changes = {key: value for key, value in changes.items() if key in EDITABLE_FIELDS}
     if not changes:

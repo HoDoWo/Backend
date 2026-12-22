@@ -22,7 +22,7 @@ def _agent_tools(monkeypatch, image_path: str | None = "panel.jpg") -> dict[str,
     """Build the agent with a fake LLM and return its tools keyed by name."""
     captured: dict[str, Any] = {}
 
-    def fake_create_agent(llm: Any, tools: list[Any], system_prompt: str) -> object:
+    def fake_create_agent(llm: Any, tools: list[Any], system_prompt: str, **_kwargs: Any) -> object:
         captured["tools"] = tools
         return object()
 

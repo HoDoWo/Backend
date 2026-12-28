@@ -173,20 +173,21 @@ def test_tier_1_analytics_keeps_ai_demand_metrics():
     assert body["kpis"]["ai_matched_share"] == 100.0
 
 
+def _assert_patch_tier(tier, commission, analytics, ai_demand):
+    response = client.patch(
+        f"/api/sellers/companies/{COMPANY}/tier",
+        params={"tier": tier},
+        headers=_AUTH,
+    )
+    assert response.status_code == 200, response.text
+    company = response.json()["company"]
+    assert company["partner_tier"] == tier
+    assert company["commission_pct"] == commission
+    assert company["benefits"]["analytics"] is analytics
+    assert company["benefits"]["ai_diagnostic_demand"] is ai_demand
+
+
 def test_patch_tier_updates_commission_and_benefits():
-    for tier, commission, analytics, ai_demand in (
-        (2, 0.03, True, False),
-        (3, 0.01, False, False),
-        (1, 0.05, True, True),
-    ):
-        response = client.patch(
-            f"/api/sellers/companies/{COMPANY}/tier",
-            params={"tier": tier},
-            headers=_AUTH,
-        )
-        assert response.status_code == 200, response.text
-        company = response.json()["company"]
-        assert company["partner_tier"] == tier
-        assert company["commission_pct"] == commission
-        assert company["benefits"]["analytics"] is analytics
-        assert company["benefits"]["ai_diagnostic_demand"] is ai_demand
+    _assert_patch_tier(2, 0.03, True, False)
+    _assert_patch_tier(3, 0.01, False, False)
+    _assert_patch_tier(1, 0.05, True, True)

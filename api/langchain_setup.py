@@ -8,17 +8,30 @@ import types
 from typing import Any
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ModelFallbackMiddleware
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
 if __package__:
-    from .config import get_openrouter_api_key, get_openrouter_model
+    from .config import (
+        GEMINI_OPENAI_BASE_URL,
+        get_gemini_model,
+        get_openrouter_api_key,
+        get_openrouter_model,
+        get_optional_env,
+    )
     from .request_language import DEFAULT_LANGUAGE, answer_rule
     from .logging_config import get_logger
     from .image_generation import generate_overlay
     from .manual_retrieve import clarification_manual, retrieve_manual
 else:
-    from config import get_openrouter_api_key, get_openrouter_model
+    from config import (
+        GEMINI_OPENAI_BASE_URL,
+        get_gemini_model,
+        get_openrouter_api_key,
+        get_openrouter_model,
+        get_optional_env,
+    )
     from request_language import DEFAULT_LANGUAGE, answer_rule
     from logging_config import get_logger
     from image_generation import generate_overlay
@@ -133,6 +146,31 @@ def _get_openrouter_llm() -> ChatOpenAI:
     )
 
 
+def _chat_fallback_models() -> list[ChatOpenAI]:
+    """Models tried in order when the main chat model fails.
+
+    The free OpenRouter router often answers 503 (no free instance) or 429
+    (rate limit). With ``GEMINI_API_KEY`` set the chat first falls back to
+    Gemini directly; then it asks OpenRouter once more, which usually routes
+    the request to another free model.
+    """
+    models: list[ChatOpenAI] = []
+    gemini_key = get_optional_env("GEMINI_API_KEY")
+    if gemini_key:
+        models.append(
+            ChatOpenAI(
+                model=get_gemini_model(),
+                api_key=gemini_key,
+                base_url=GEMINI_OPENAI_BASE_URL,
+                timeout=LLM_TIMEOUT_SECONDS,
+                # A 429 means the daily quota is gone: move on at once.
+                max_retries=0,
+            )
+        )
+    models.append(_get_openrouter_llm())
+    return models
+
+
 def system_prompt_for(language: str = DEFAULT_LANGUAGE) -> str:
     """The agent instructions with the answer language of the app (#237)."""
     return f"{SYSTEM_PROMPT}\n{answer_rule(language)}"
@@ -228,4 +266,5 @@ def build_agent(image_path: str | None = None, language: str = DEFAULT_LANGUAGE)
         _get_openrouter_llm(),
         [manual, overlay, panel],
         system_prompt=system_prompt_for(language),
+        middleware=[ModelFallbackMiddleware(*_chat_fallback_models())],
     )

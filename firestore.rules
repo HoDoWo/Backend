@@ -44,6 +44,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Sponsored campaigns (#96): only the backend reads and writes them; partners
+    // manage them through /api/partner/campaigns and the app never sees budgets.
+    match /campaigns/{id} {
+      allow read, write: if false;
+    }
+
     match /parts/{id} {
       allow read: if true;
       allow write: if false;

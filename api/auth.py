@@ -58,6 +58,10 @@ PUBLIC_PATH_PREFIXES = (
 )
 
 
+# Token types issued by seller_auth for the seller portal, never valid as an app user.
+NON_USER_TOKEN_TYPES = frozenset({"seller", "company_review"})
+
+
 def is_public_path(path: str) -> bool:
     """True when [path] does not require a token."""
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PATH_PREFIXES)
@@ -167,7 +171,7 @@ def decode_token(token: str) -> dict[str, Any]:
         else:
             key = config.secret
 
-        return jwt.decode(
+        claims = jwt.decode(
             token,
             key,
             algorithms=config.algorithms,
@@ -186,6 +190,11 @@ def decode_token(token: str) -> dict[str, Any]:
         # and JWKS fetch failures. Details go to the log, not to the client.
         logger.warning("Rejected JWT: %s: %s", type(exc).__name__, exc)
         raise AuthError(401, "invalid token") from None
+    # Seller Central sessions and company review links are signed with the same
+    # HS256 secret when SELLER_JWT_SECRET is not set: they are not app users (#277).
+    if claims.get("type") in NON_USER_TOKEN_TYPES:
+        raise AuthError(401, "invalid token")
+    return claims
 
 
 def authenticate_request(authorization: str | None) -> dict[str, Any]:

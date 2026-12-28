@@ -1,3 +1,4 @@
+import datetime as dt
 from decimal import Decimal
 from typing import Annotated, List, Literal, Optional
 
@@ -123,6 +124,42 @@ class PartnerProductUpdateRequest(BaseModel):
     image_url: Optional[str] = Field(default=None, max_length=500)
     listing_kind: Optional[Literal["appliance", "part"]] = None
     sponsored: Optional[bool] = None
+
+
+# Sponsored campaigns (#96). Unknown fields are refused, so a partner cannot
+# change the owner or invented statuses.
+CampaignProductId = Annotated[
+    str, StringConstraints(min_length=1, max_length=130, pattern=r"^[A-Za-z0-9._-]+$")
+]
+CampaignStatus = Literal["draft", "active", "paused", "ended"]
+
+
+class CampaignCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="", max_length=120)
+    # Admins only: the partner the campaign belongs to.
+    partner_id: Optional[str] = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$"
+    )
+    products: List[CampaignProductId] = Field(min_length=1, max_length=100)
+    start_date: dt.date
+    end_date: dt.date
+    daily_budget_cents: int = Field(ge=0, le=100_000_000)
+    cost_per_click_cents: int = Field(default=50, ge=1, le=100_000)
+    status: CampaignStatus = "draft"
+
+
+class CampaignUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, max_length=120)
+    products: Optional[List[CampaignProductId]] = Field(default=None, min_length=1, max_length=100)
+    start_date: Optional[dt.date] = None
+    end_date: Optional[dt.date] = None
+    daily_budget_cents: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    cost_per_click_cents: Optional[int] = Field(default=None, ge=1, le=100_000)
+    status: Optional[CampaignStatus] = None
 
 
 class MarketplaceListingUpdateRequest(BaseModel):
@@ -296,3 +333,29 @@ class FeedbackRequest(BaseModel):
     helpful: Optional[bool] = None
     message_id: Optional[str] = Field(default=None, max_length=128)
     comment: Optional[str] = Field(default=None, max_length=1000)
+
+
+# Sponsored performance events (Backend#97, app-kotlin #275). No personal data.
+class SponsoredEventIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["impression", "click", "add_to_cart", "checkout"]
+    product_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
+    partner: Optional[str] = Field(default=None, max_length=120)
+    partner_id: Optional[str] = Field(default=None, max_length=120)
+    campaign: Optional[str] = Field(default=None, max_length=120)
+    surface: str = Field(min_length=1, max_length=40)
+    timestamp: int = Field(ge=0)
+
+
+class SponsoredEventsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: List[SponsoredEventIn] = Field(min_length=1, max_length=200)
+
+
+# One-off donation (app-kotlin #20). 1 € to 500 € keeps the demo honest.
+class DonationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_cents: int = Field(ge=100, le=50000)

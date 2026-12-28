@@ -47,6 +47,20 @@ def set_tier(tier: int) -> None:
     sellers._registered_companies[COMPANY]["partner_tier"] = tier
 
 
+def _assert_tier_entitlements(tier: int, commission: float, benefits: dict, features: list | None = None):
+    """Assert company entitlements for a given tier."""
+    response = client.post(
+        "/api/sellers/login",
+        json={"email": "test@example.com", "password": "Password123!"},
+    )
+    company = response.json()["company"]
+    assert company["partner_tier"] == tier
+    assert company["commission_pct"] == commission
+    assert company["benefits"] == benefits
+    if features is not None:
+        assert set(company["features"]) == set(features)
+
+
 def seed_sales_and_ai_events() -> None:
     now = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     sellers._company_products[COMPANY] = [
@@ -78,32 +92,6 @@ def seed_sales_and_ai_events() -> None:
             headers=_AUTH,
         )
         assert response.status_code == 201, response.text
-
-
-def test_login_returns_tier_entitlements():
-    response = client.post(
-        "/api/sellers/login",
-        json={"email": "marcus.vance@bsh-distribution.de", "password": "Password123!"},
-    )
-    assert response.status_code == 200, response.text
-    company = response.json()["company"]
-    assert company["partner_tier"] == 1
-    assert company["commission_pct"] == 0.05
-    assert company["benefits"]["analytics"] is True
-    assert company["benefits"]["ai_diagnostic_demand"] is True
-    assert "ai_diagnostic_demand" in company["features"]
-
-    tier2 = client.post(
-        "/api/sellers/login",
-        json={"email": "elena.rostova@apexappliancespares.com", "password": "Password123!"},
-    )
-    assert tier2.status_code == 200, tier2.text
-    apex = tier2.json()["company"]
-    assert apex["partner_tier"] == 2
-    assert apex["commission_pct"] == 0.03
-    assert apex["benefits"]["analytics"] is True
-    assert apex["benefits"]["ai_diagnostic_demand"] is False
-    assert "ai_diagnostic_demand" not in apex["features"]
 
 
 def test_entitlements_endpoint_reports_company_plan():

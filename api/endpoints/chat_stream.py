@@ -160,6 +160,9 @@ async def chat_stream(request: Request):
             formatted = part_suggestions.attach_to_response(
                 formatted, message, "\n".join(m["content"] for m in conversation_messages)
             )
+            formatted = chat.attach_product_recommendations(
+                request, formatted, message, "\n".join(m["content"] for m in conversation_messages)
+            )
             try:
                 seller_telemetry.record_ai_event(
                     request,

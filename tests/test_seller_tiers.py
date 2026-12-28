@@ -94,16 +94,20 @@ def seed_sales_and_ai_events() -> None:
         assert response.status_code == 201, response.text
 
 
+def _assert_entitlements_plan(body, expected_tier=1, expected_price=199):
+    assert body["company_id"] == COMPANY
+    assert body["partner_tier"] == expected_tier
+    assert body["plan"]["monthly_price_usd"] == expected_price
+    assert body["benefits"]["overview"] is True
+    assert body["benefits"]["analytics"] is True
+    assert body["benefits"]["ai_diagnostic_demand"] is True
+
+
 def test_entitlements_endpoint_reports_company_plan():
     response = client.get("/api/sellers/entitlements", headers=_AUTH)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["company_id"] == COMPANY
-    assert body["partner_tier"] == 1
-    assert body["plan"]["monthly_price_usd"] == 199
-    assert body["benefits"]["overview"] is True
-    assert body["benefits"]["analytics"] is True
-    assert body["benefits"]["ai_diagnostic_demand"] is True
+    _assert_entitlements_plan(body)
 
 
 def test_analytics_is_forbidden_for_tier_3():

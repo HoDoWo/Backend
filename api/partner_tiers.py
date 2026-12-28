@@ -19,6 +19,14 @@ TIER_FEATURES: tuple[str, ...] = (
     "ai_diagnostic_demand",
 )
 
+# Per-tier benefit overrides: feature -> {tier: bool}
+# Only specify tiers where the benefit differs from the default (True).
+TIER_BENEFIT_OVERRIDES: dict[str, dict[int, bool]] = {
+    "ai_diagnostic_demand": {2: False, 3: False},
+    "overview": {3: False},
+    "analytics": {3: False},
+}
+
 TIER_PLANS: dict[int, dict[str, Any]] = {
     1: {
         "tier": 1,
@@ -40,32 +48,17 @@ TIER_PLANS: dict[int, dict[str, Any]] = {
     },
 }
 
-TIER_BENEFITS: dict[int, dict[str, bool]] = {
-    1: {
-        "overview": True,
-        "inventory": True,
-        "add_product": True,
-        "orders": True,
-        "analytics": True,
-        "ai_diagnostic_demand": True,
-    },
-    2: {
-        "overview": True,
-        "inventory": True,
-        "add_product": True,
-        "orders": True,
-        "analytics": True,
-        "ai_diagnostic_demand": False,
-    },
-    3: {
-        "overview": False,
-        "inventory": True,
-        "add_product": True,
-        "orders": True,
-        "analytics": False,
-        "ai_diagnostic_demand": False,
-    },
-}
+
+def _get_benefit(tier: int, feature: str) -> bool:
+    """Get benefit for a feature at a given tier, applying overrides."""
+    default = True
+    overrides = TIER_BENEFIT_OVERRIDES.get(feature, {})
+    return overrides.get(tier, default)
+
+
+def _tier_benefits(tier: int) -> dict[str, bool]:
+    """Build benefits dict for a tier applying all overrides."""
+    return {feature: _get_benefit(tier, feature) for feature in TIER_FEATURES}
 
 
 def normalize_tier(value: Any) -> int:
@@ -82,7 +75,7 @@ def tier_plan(tier: Any) -> dict[str, Any]:
 
 
 def tier_benefits(tier: Any) -> dict[str, bool]:
-    return dict(TIER_BENEFITS[normalize_tier(tier)])
+    return dict(_tier_benefits(normalize_tier(tier)))
 
 
 def tier_features(tier: Any) -> list[str]:

@@ -52,7 +52,8 @@ keys: the repository is public.
 |----------|----------|---------|
 | `OPENROUTER_API_KEY` | yes (for AI calls) | Calls to OpenRouter |
 | `OPENROUTER_MODEL` | no | Model id; defaults to `openrouter/free` |
-| `GEMINI_API_KEY` | no | Google AI Studio key used **only** by the AR calls (`/api/ar/scan`, `/api/guide/locate`); they fall back to OpenRouter when Gemini fails. Chat and the other AI features are unaffected |
+| `GEMINI_API_KEY` | no | Google AI Studio key. The AR calls (`/api/ar/scan`, `/api/guide/locate`) use it first and fall back to OpenRouter. Every other AI call (chat agent, manual retrieval, panel analysis, appliance identification, listing AI, daily tip) uses it as a fallback when OpenRouter fails (503 or 429 from the free models), then tries OpenRouter once more |
+| `GEMINI_FALLBACK_MODEL` | no | Gemini model used when OpenRouter fails on a direct AI call (manual, panel, identification…). Default `gemini-flash-latest`, which places the step pins on the photo better than Flash-Lite; if it is overloaded the call tries `GEMINI_MODEL` (Flash-Lite), then OpenRouter again |
 | `GEMINI_MODEL` | no | Gemini model for the AR calls; defaults to `gemini-flash-lite-latest` |
 | `KIE_API_KEY` | no | Kie.ai image overlay of the guides; without it the guide is returned without the annotated image |
 | `KIE_TIMEOUT_SECONDS` | no | Longest wait for one Kie image; also limited by the request budget |
@@ -72,6 +73,7 @@ keys: the repository is public.
 | `SMTP_HOST` … `SMTP_STARTTLS` | no | SMTP fallback for seller OTPs and invitations when Resend is not set |
 | `HODOWO_PLATFORM_ADMIN_EMAILS` | no | Comma-separated seller emails allowed to approve or reject companies in the Seller Central *Company Reviews* view |
 | `SELLER_JWT_SECRET` | yes (for Seller Central) | Independent signing secret for seller session tokens; generate a strong random value |
+| `HODOWO_DEMO_SELLER_PASSWORD` | no | Password of the demo Seller Central administrator, at least 12 characters; without it the demo account cannot sign in (#277) |
 | `JWT_SECRET` / `JWT_JWKS_URL` | one of them | JWT verification; set exactly one |
 | `STRIPE_SECRET_KEY` | no | Stripe **test** secret key (`sk_test_...`); live keys are refused. Without it the checkout is simulated |
 | `STRIPE_WEBHOOK_SECRET` | with `STRIPE_SECRET_KEY` | Signing secret of the Stripe webhook (`whsec_...`) |
@@ -120,6 +122,11 @@ Registrations that GLEIF cannot match (for example companies without an LEI, or 
 | `GET` | `/api/marketplace/products/{product_id}` | Bearer JWT | One partner product |
 | `POST` | `/api/marketplace/products` | Partner or admin | Creates a product of the caller's partner |
 | `PATCH` | `/api/marketplace/products/{product_id}` | Partner or admin | Changes a product of the caller's partner |
+| `GET` | `/api/partner/campaigns?partner=&status=` | Partner or admin | Lists the partner's sponsored campaigns (admins see all or filter by partner) ([docs/campaigns.md](docs/campaigns.md)) |
+| `GET` | `/api/partner/campaigns/{campaign_id}` | Partner or admin | One campaign with today's budget use |
+| `POST` | `/api/partner/campaigns` | Partner or admin | Creates a campaign with dates, products and daily budget |
+| `PATCH` | `/api/partner/campaigns/{campaign_id}` | Partner or admin | Edits a campaign, including activating, pausing or ending it |
+| `POST` | `/api/partner/campaigns/{campaign_id}/pause` | Partner or admin | Pauses an active campaign immediately |
 | `GET` | `/api/marketplace/shipping/options` | Bearer JWT | Parcel sizes and test carriers with prices ([docs/shipping.md](docs/shipping.md)) |
 | `GET` | `/api/marketplace/shipping/points?carrier=&zip=` | Bearer JWT | Four fictional pickup points near a postcode |
 | `GET` | `/api/marketplace/sales` | Bearer JWT | The seller's paid sales with the shipment (recipient name only) |
@@ -132,6 +139,7 @@ Registrations that GLEIF cannot match (for example companies without an LEI, or 
 | `PUT` / `DELETE` | `/api/payouts/method` | Bearer JWT | Saves (`{"holder", "iban"}`: IBAN checked, holder must match the account name) or removes the payout method |
 | `POST` | `/api/payouts/withdraw` | Bearer JWT | Simulated withdrawal of the whole available balance |
 | `GET` | `/api/energy/off-peak?country=ES\|IT` | Bearer JWT | Off-peak band now, next cheap window and appliance advice ([docs/off-peak.md](docs/off-peak.md)) |
+| `GET` | `/api/notifications?country=&q=` | Bearer JWT | Bell and phone notifications: messages, offers, sales, parcels, payouts, a tip and the energy advice about the user's appliances, a matched sponsored product ([docs/notifications.md](docs/notifications.md)) |
 
 ### Marketplace catalogue: seed and partner feeds
 
@@ -195,6 +203,33 @@ they write through this API, and the dashboard will use the same endpoints.
   filtering on itself (`?partner=<its id>`) also sees its products out of
   stock, to restock them. Products have the same ids as the feed import
   (`{partner_id}_{sku}`), so a feed and the API update the same document.
+
+### Sponsored campaigns
+
+A partner runs paid placement through `campaigns` documents instead of asking
+an admin to flip a product's static `sponsored` flag. The full contract is in
+[docs/campaigns.md](docs/campaigns.md); the short version:
+
+- **Partner endpoints**: `GET/POST /api/partner/campaigns`,
+  `GET/PATCH /api/partner/campaigns/{id}` and
+  `POST /api/partner/campaigns/{id}/pause`. A campaign belongs to one partner
+  and may list only that partner's product ids. A partner gets `403` on
+  another partner's campaign; an admin must send `partner_id` when creating.
+- **Roles and status**: the existing `role: "partner"` writes; the #94 claims
+  `partner_admin` and `partner_editor` also write, `partner_viewer` is
+  read-only. A partner whose `partners` document is `pending` or `suspended`
+  can still read its campaigns but every write is refused.
+- **Fields**: `name`, `products`, `start_date`, `end_date` (inclusive UTC ISO
+  dates), `daily_budget_cents`, `cost_per_click_cents` (default 50) and
+  `status` (`draft`, `active`, `paused`, `ended`). Responses add `active`,
+  `clicks_today`, `spent_today_cents` and `budget_remaining_cents`.
+- **Ranking and notifications**: a product is sponsored when it belongs to an
+  active campaign whose dates include today and whose daily budget is not
+  spent (clicks of the day from #97 multiplied by `cost_per_click_cents`).
+  Results carry the active `campaign` id. A product with no campaign keeps the
+  static `sponsored` flag, so seeded data continues to work; a product covered
+  by a campaign follows that campaign, so pausing or ending it stops the boost
+  at once. The sponsored phone notification uses the same active list.
 
 ### Marketplace cart
 

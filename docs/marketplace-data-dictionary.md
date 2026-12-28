@@ -10,6 +10,8 @@ stable totals; API requests accept decimal amounts and normalize them.
 |---|---|---|
 | `partners` | Partner identity, tier, commission and active status | Backend/admin |
 | `partner_products` | Official vendor catalogue; written by the import and by `POST`/`PATCH /api/marketplace/products` (partners and admins), which add `created_by` / `updated_by` | Backend only |
+| `campaigns` | Sponsored campaigns: `partner_id`, `products`, `start_date`/`end_date`, `daily_budget_cents`, `cost_per_click_cents`, `status`; written by `/api/partner/campaigns` | Backend only |
+| `partner_stats` | Daily sponsored aggregates per partner/day/product/campaign (#97): `impression`, `click`, `add_to_cart`, `checkout` counters | Backend only |
 | `parts` | Replacement-part catalogue and availability | Backend/admin |
 | `part_compatibility` | Part-to-model compatibility records | Backend/admin |
 | `listings` | User appliance or part listings | Listing owner |
@@ -40,6 +42,22 @@ user's display name or "Community seller", never the email.
 `status` is `active`, `pending_review`, `sold`, or `removed`. Search returns
 only `active` listings. `sponsored`, `partner_tier`, and partner identity fields
 are not accepted from user clients.
+
+## `campaigns/{campaignId}`
+
+A partner's sponsored campaign (#96). Required: `partner_id`, `partner_name`,
+`products` (list of that partner's `partner_products` ids), `start_date` and
+`end_date` (ISO `YYYY-MM-DD`, inclusive in UTC), `daily_budget_cents`,
+`cost_per_click_cents` (default 50), `status` (`draft`, `active`, `paused` or
+`ended`), `created_at`, `updated_at`.
+
+`created_by` / `updated_by` hold the uid of the partner account. A campaign is
+effective only while its status is `active`, today is between the dates and
+today's spend (clicks in `partner_stats` for that campaign and UTC day times
+`cost_per_click_cents`) is below `daily_budget_cents`. A stored `active` or
+`paused` campaign whose end date has passed is reported as `ended`. The
+collection is backend-only in `firestore.rules`; the composite index in
+`firestore.indexes.json` supports the partner dashboard query.
 
 ## Search fields
 

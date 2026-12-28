@@ -8,13 +8,12 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
-from langchain_openai import ChatOpenAI
 
 if __package__:
-    from .config import get_openrouter_api_key, get_openrouter_model
+    from .config import get_openrouter_llm
     from .logging_config import get_logger
 else:
-    from config import get_openrouter_api_key, get_openrouter_model
+    from config import get_openrouter_llm
     from logging_config import get_logger
 
 
@@ -30,13 +29,9 @@ REQUIRED_FIELDS = {
 }
 
 
-def _get_openrouter_llm() -> ChatOpenAI:
-    return ChatOpenAI(
-        model=get_openrouter_model(),
-        api_key=get_openrouter_api_key(),
-        base_url="https://openrouter.ai/api/v1",
-        temperature=0,
-    )
+def _get_openrouter_llm():
+    # OpenRouter with the Gemini and second-try fallbacks of config.
+    return get_openrouter_llm()
 
 
 def _image_data_url(image_path: str) -> str:

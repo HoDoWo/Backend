@@ -29,6 +29,7 @@ from fastapi import responses
 from fastapi.responses import HTMLResponse
 import carrier_gateway
 import logging_config
+import partner_tiers
 import auth
 import reviews_service
 import seller_auth
@@ -176,7 +177,11 @@ def _company_public(company: dict[str, Any]) -> dict[str, Any]:
         "invitations",
         "pending_domains",
     }
-    return {key: value for key, value in company.items() if key not in hidden}
+    public = {key: value for key, value in company.items() if key not in hidden}
+    # The tier and its portal entitlements are derived server-side so clients
+    # cannot grant themselves benefits by editing a stored session.
+    public.update(partner_tiers.tier_entitlements(company))
+    return public
 
 
 def _seller_public(seller: dict[str, Any]) -> dict[str, Any]:
@@ -216,8 +221,9 @@ def _save_company(company: dict[str, Any]) -> None:
     company_id = str(company.get("id") or "")
     if not company_id:
         return
-    tier = int(company.get("partner_tier") or 3)
-    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
+    plan = partner_tiers.tier_plan(company.get("partner_tier"))
+    company["partner_tier"] = plan["tier"]
+    company["commission_pct"] = plan["commission_pct"]
     _registered_companies[company_id] = company
     db = _db()
     if db is not None:
@@ -227,7 +233,7 @@ def _save_company(company: dict[str, Any]) -> None:
                     **company,
                     "name": company.get("legal_name") or company.get("name") or company_id,
                     "active": _company_is_verified(company),
-                    "commission_pct": 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01),
+                    "commission_pct": plan["commission_pct"],
                 },
                 merge=True,
             )
@@ -4305,26 +4311,49 @@ async def seller_analytics(
     """Store analytics computed from the seller's real orders and marketplace telemetry."""
     company_id = _require_company(request, company_id)
     company = _get_company(company_id)
-    tier = int((company or {}).get("partner_tier") or 3)
-    if tier == 3:
+    tier = (company or {}).get("partner_tier")
+    if not partner_tiers.has_tier_feature(tier, "analytics"):
         raise fastapi.HTTPException(
             status_code=403,
             detail="Analytics access is restricted for Tier 3 / Standard sellers ($29/mo). Upgrade to Tier 2 ($79/mo) or Tier 1 ($199/mo) to unlock analytics.",
         )
     payload = _analytics_payload(company_id, range)
-    if tier == 2:
-        # Tier 2 sellers: Restrict AI Diagnostic Demand telemetry
-        payload["ai_demand_restricted"] = True
+    ai_demand_allowed = partner_tiers.has_tier_feature(tier, "ai_diagnostic_demand")
+    payload["ai_demand_restricted"] = not ai_demand_allowed
+    if not ai_demand_allowed:
+        # Redact every AI diagnostic demand metric, including per-bucket and
+        # per-SKU breakdowns, so lower tiers never receive the raw telemetry.
         payload["total_ai_diagnostics"] = 0
         payload["total_ai_matches"] = 0
-        payload["kpis"]["ai_diagnostics"] = 0
-        payload["kpis"]["ai_matches"] = 0
-        payload["kpis"]["ai_matched_orders"] = 0
-        payload["kpis"]["ai_matched_share"] = 0.0
-        payload["kpis"]["ai_matched_sparkline"] = [0.0] * len(payload.get("series", []))
-    else:
-        payload["ai_demand_restricted"] = False
+        kpis = payload["kpis"]
+        kpis["ai_diagnostics"] = 0
+        kpis["ai_matches"] = 0
+        kpis["ai_matched_orders"] = 0
+        kpis["ai_matched_share"] = 0.0
+        kpis["ai_matched_delta_pp"] = None
+        kpis["ai_matched_sparkline"] = [0.0] * len(payload.get("series", []))
+        for point in payload.get("series", []):
+            point["ai_matches"] = 0
+        for row in payload.get("top_skus", []):
+            row["ai_matches"] = 0
     return payload
+
+
+@sellers_router.get("/entitlements")
+async def seller_entitlements(
+    request: fastapi.Request,
+    company_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Return the authenticated company's tier plan and portal benefits."""
+    company_id = _require_company(request, company_id)
+    company = _get_company(company_id)
+    if not company:
+        raise fastapi.HTTPException(status_code=404, detail="Company not found.")
+    return {
+        "success": True,
+        "company_id": company_id,
+        **partner_tiers.tier_entitlements(company),
+    }
 
 
 @sellers_router.patch("/companies/{company_id}/tier")
@@ -4342,7 +4371,6 @@ async def update_company_tier(
     if not company:
         raise fastapi.HTTPException(status_code=404, detail="Company not found.")
     company["partner_tier"] = tier
-    company["commission_pct"] = 0.05 if tier == 1 else (0.03 if tier == 2 else 0.01)
     _save_company(company)
     return {"success": True, "company": _company_public(company)}
 

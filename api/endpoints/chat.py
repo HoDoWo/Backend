@@ -10,6 +10,7 @@ import firebase_store
 import langchain_setup
 import logging_config
 import part_suggestions
+import product_recommendations
 import reinforcement
 import request_helpers
 import request_language
@@ -92,6 +93,9 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
         formatted = part_suggestions.attach_to_response(
             formatted, message, "\n".join(m["content"] for m in conversation_messages)
         )
+        formatted = attach_product_recommendations(
+            request, formatted, message, "\n".join(m["content"] for m in conversation_messages)
+        )
         try:
             seller_telemetry.record_ai_event(
                 request,
@@ -115,6 +119,23 @@ async def chat(request: fastapi.Request) -> dict[str, Any]:
     finally:
         if image_path is not None:
             pathlib.Path(image_path).unlink(missing_ok=True)
+
+def attach_product_recommendations(
+    request: fastapi.Request,
+    formatted: dict[str, Any],
+    message: str,
+    context: str = "",
+) -> dict[str, Any]:
+    """Products of the marketplace for a shopping question; never breaks the answer."""
+    try:
+        user = auth.get_current_user(request)
+    except fastapi.HTTPException:
+        user = {}
+    uid = str(user.get("uid") or user.get("sub") or "").strip()
+    return product_recommendations.attach_to_response(
+        formatted, message, user_uid=uid or None, context=context
+    )
+
 
 def _persist_generated_manual(
     request: fastapi.Request,

@@ -18,23 +18,37 @@ PRODUCTS = [
     {
         "id": "p-bosch-big", "type": "new", "title": "Bosch Serie 6 dishwasher 60 cm",
         "description": "Family dishwasher with 14 place settings", "brand": "Bosch",
-        "category": "dishwasher", "price": 899.0, "condition": "new",
+        "category": "dishwasher", "price": 899.0, "condition": "new", "partner_tier": 1,
         "seller_name": "NordHome", "partner_name": "NordHome", "listing_kind": "appliance",
         "image_urls": ["https://x.test/big.jpg"],
     },
     {
         "id": "p-siemens-small", "type": "new", "title": "Siemens iQ100 dishwasher",
         "description": "Compact dishwasher, 6 place settings", "brand": "Siemens",
-        "category": "dishwasher", "price": 499.0, "condition": "new",
+        "category": "dishwasher", "price": 499.0, "condition": "new", "partner_tier": 1,
         "seller_name": "VoltaCasa", "partner_name": "VoltaCasa", "listing_kind": "appliance",
         "image_urls": ["https://x.test/siemens.jpg"],
     },
     {
         "id": "p-bosch-small", "type": "new", "title": "Bosch Serie 2 slim dishwasher 45 cm",
         "description": "Compact dishwasher for small kitchens", "brand": "Bosch",
-        "category": "dishwasher", "price": 549.0, "condition": "new",
+        "category": "dishwasher", "price": 549.0, "condition": "new", "partner_tier": 1,
         "seller_name": "NordHome", "partner_name": "NordHome", "listing_kind": "appliance",
         "image_urls": ["https://x.test/small.jpg"],
+    },
+    {
+        "id": "p-tier2-bosch-small", "type": "new", "title": "Bosch Serie 2 slim dishwasher 45 cm",
+        "description": "Compact dishwasher for small kitchens", "brand": "Bosch",
+        "category": "dishwasher", "price": 399.0, "condition": "new", "partner_tier": 2,
+        "seller_name": "Tier2Partner", "partner_name": "Tier2Partner", "listing_kind": "appliance",
+        "image_urls": ["https://x.test/tier2.jpg"],
+    },
+    {
+        "id": "p-tier3-bosch-small", "type": "new", "title": "Bosch Serie 2 slim dishwasher 45 cm",
+        "description": "Compact dishwasher for small kitchens", "brand": "Bosch",
+        "category": "dishwasher", "price": 299.0, "condition": "new", "partner_tier": 3,
+        "seller_name": "Tier3Partner", "partner_name": "Tier3Partner", "listing_kind": "appliance",
+        "image_urls": ["https://x.test/tier3.jpg"],
     },
     {
         "id": "p-used-dishwasher", "type": "used", "title": "Beko dishwasher",
@@ -46,14 +60,14 @@ PRODUCTS = [
     {
         "id": "p-samsung-washer", "type": "new", "title": "Samsung washing machine 8 kg",
         "description": "Everyday washing machine", "brand": "Samsung",
-        "category": "washing machine", "price": 399.0, "condition": "new",
+        "category": "washing machine", "price": 399.0, "condition": "new", "partner_tier": 1,
         "seller_name": "NordHome", "partner_name": "NordHome", "listing_kind": "appliance",
         "image_urls": [],
     },
     {
         "id": "p-bosch-fridge", "type": "new", "title": "Bosch fridge",
         "description": "Tall refrigerator", "brand": "Bosch",
-        "category": "refrigerator", "price": 699.0, "condition": "new",
+        "category": "refrigerator", "price": 699.0, "condition": "new", "partner_tier": 1,
         "seller_name": "NordHome", "partner_name": "NordHome", "listing_kind": "appliance",
         "image_urls": [],
     },
@@ -155,6 +169,37 @@ def test_small_bosch_dishwashers_are_recommended():
     products = pr.recommend("i need a small bosch dishwasher", searcher=fake_search)
 
     assert [product["id"] for product in products] == ["p-bosch-small"]
+
+
+def test_tier_2_and_tier_3_products_are_not_recommended():
+    products = pr.recommend("i need a small bosch dishwasher", searcher=fake_search)
+
+    ids = {product["id"] for product in products}
+    assert "p-tier2-bosch-small" not in ids
+    assert "p-tier3-bosch-small" not in ids
+    assert ids == {"p-bosch-small"}
+
+
+def test_a_new_product_without_a_tier_defaults_to_tier_3_and_is_not_recommended():
+    def searcher(**kwargs):
+        return {
+            "items": [
+                {
+                    "id": "p-no-tier", "type": "new", "title": "Bosch slim dishwasher",
+                    "brand": "Bosch", "category": "dishwasher", "price": 400.0,
+                    "condition": "new", "seller_name": "Partner", "partner_name": "Partner",
+                    "listing_kind": "appliance",
+                }
+            ]
+        }
+
+    assert pr.recommend("i need a small bosch dishwasher", searcher=searcher) == []
+
+
+def test_a_used_listing_without_a_tier_is_still_recommended():
+    products = pr.recommend("recommend a used dishwasher under 300", searcher=fake_search)
+
+    assert [product["id"] for product in products] == ["p-used-dishwasher"]
 
 
 def test_results_keep_the_marketplace_shape():

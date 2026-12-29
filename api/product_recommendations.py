@@ -12,6 +12,10 @@ The recommendation is attached as an extra ``recommended_products`` field of
 the answer, with the same shape as the items of ``/api/marketplace/search`` so
 the app can reuse its card and Product Detail. Messages that are not shopping
 requests (repairs, manuals, error codes, small talk) are left untouched.
+
+Only Tier 1 partner products are recommended: new products of Tier 2 and
+Tier 3 partners are left out, as they do not have access to AI placement.
+Second-hand community listings have no partner tier and stay eligible.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import firebase_store
 import logging_config
 import notification_texts as texts
 import part_suggestions
+import partner_tiers
 
 logger = logging_config.get_logger(__name__)
 
@@ -524,6 +529,13 @@ def _price_of(item: Mapping[str, Any]) -> float:
         return 0.0
 
 
+def _tier_is_allowed(item: Mapping[str, Any]) -> bool:
+    """Only Tier 1 partner products are shown in the chat; used listings have no tier."""
+    if str(item.get("type") or "").lower() != "new":
+        return True
+    return partner_tiers.normalize_tier(item.get("partner_tier")) == 1
+
+
 def _rank(
     candidates: list[Item],
     requirements: Requirements,
@@ -536,6 +548,8 @@ def _rank(
 
     valid: list[tuple[int, Item]] = []
     for index, item in enumerate(candidates):
+        if not _tier_is_allowed(item):
+            continue
         item_category = _candidate_category(item)
         if wanted_category and item_category != wanted_category:
             continue
